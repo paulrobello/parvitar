@@ -1,0 +1,128 @@
+name: Parvitar
+options:
+  bundleIdPrefix: dev.probello
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "26.2"
+  createIntermediateGroups: true
+  defaultConfig: Debug
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: "QMLVG482FY"
+    ENABLE_HARDENED_RUNTIME: true
+
+packages:
+  VRMKit:
+    url: https://github.com/tattn/VRMKit.git
+    from: "0.7.1"
+
+targets:
+  Parvitar:
+    type: application
+    platform: macOS
+    sources:
+      - path: Parvitar
+        excludes:
+          - "**/*.entitlements"
+          - "SupportFiles/**"
+      - path: Shared
+    resources:
+      - path: Parvitar/Resources/Assets.xcassets
+      - path: Parvitar/Resources/default_avatar.png
+      - path: Parvitar/Resources/default_avatar.vrm
+      - path: par-stardew-avatar.png
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.probello.Parvitar
+        INFOPLIST_FILE: Parvitar/SupportFiles/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Parvitar/Resources/Parvitar.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: false
+        PRODUCT_NAME: Parvitar
+        SWIFT_EMIT_LOC_STRINGS: true
+        LD_RUNPATH_SEARCH_PATHS:
+          - "@executable_path/../Frameworks"
+    dependencies:
+      - target: ParvitarExtension
+        codeSign: true
+      - package: VRMKit
+        product: VRMKit
+      - package: VRMKit
+        product: VRMSceneKit
+      - sdk: CoreMediaIO.framework
+      - sdk: AVFoundation.framework
+      - sdk: SceneKit.framework
+      - sdk: Metal.framework
+      - sdk: SystemExtensions.framework
+      - sdk: CoreImage.framework
+      - sdk: QuartzCore.framework
+      - sdk: Vision.framework
+    postBuildScripts:
+      - script: |
+          PLIST="${BUILT_PRODUCTS_DIR}/${INFOPLIST_PATH}"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string ${PRODUCT_BUNDLE_IDENTIFIER}" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${PRODUCT_BUNDLE_IDENTIFIER}" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string ${EXECUTABLE_NAME}" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable ${EXECUTABLE_NAME}" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleName string ${PRODUCT_NAME}" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Set :CFBundleName ${PRODUCT_NAME}" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundlePackageType string APPL" "$PLIST" 2>/dev/null || true
+        name: Inject Bundle Identifier into Info.plist
+        basedOnDependencyAnalysis: false
+      - script: |
+          # macOS 26+ expects extensions in Contents/Extensions/ (ExtensionKit path)
+          SRC_DIR="${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Library/SystemExtensions"
+          SRC="$(find "$SRC_DIR" -maxdepth 1 -name '*.systemextension' -print -quit)"
+          DST="${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Extensions"
+          if [ -n "$SRC" ] && [ -d "$SRC" ]; then
+              mkdir -p "$DST"
+              rm -rf "$DST/$(basename "$SRC")"
+              cp -R "$SRC" "$DST/$(basename "$SRC")"
+              echo "Copied extension to Contents/Extensions/ for macOS 26"
+          fi
+        name: Copy Extension to Extensions directory for macOS 26
+        basedOnDependencyAnalysis: false
+    scheme:
+      testTargets:
+        - ParvitarTests
+
+  ParvitarExtension:
+    type: system-extension
+    platform: macOS
+    sources:
+      - path: ParvitarExtension
+        excludes:
+          - "**/*.entitlements"
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.probello.Parvitar.Extension
+        INFOPLIST_FILE: ParvitarExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ParvitarExtension/ParvitarExtension.entitlements
+        GENERATE_INFOPLIST_FILE: false
+        INFOPLIST_EXPAND_BUILD_SETTINGS: true
+        PRODUCT_NAME: "$(PRODUCT_BUNDLE_IDENTIFIER)"
+        SWIFT_EMIT_LOC_STRINGS: true
+        LD_RUNPATH_SEARCH_PATHS:
+          - "@executable_path/../Frameworks"
+          - "@executable_path/../../../../Frameworks"
+        SYSTEM_EXTENSION_API_VERSION: "1"
+    dependencies:
+      - sdk: CoreMediaIO.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreVideo.framework
+
+  ParvitarTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/ParvitarTests
+    dependencies:
+      - target: Parvitar
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.probello.Parvitar.Tests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Parvitar.app/Contents/MacOS/Parvitar"
+        BUNDLE_LOADER: "$(TEST_HOST)"

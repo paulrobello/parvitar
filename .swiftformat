@@ -1,0 +1,5 @@
+--swiftversion 6.0
+--exclude build,.build,Parvitar.xcodeproj
+--disable redundantSelf
+--trailing-commas never
+--disable wrapMultilineStatementBraces

@@ -1,0 +1,25 @@
+included:
+  - Parvitar
+  - ParvitarExtension
+  - Shared
+  - Tests
+
+excluded:
+  - build
+  - .build
+  - .git
+  - Parvitar.xcodeproj
+  - "**/SourcePackages/**"
+
+disabled_rules:
+  - file_length
+  - type_body_length
+  - function_body_length
+  - cyclomatic_complexity
+  - identifier_name
+
+line_length:
+  warning: 140
+  error: 300
+  ignores_comments: true
+  ignores_urls: true

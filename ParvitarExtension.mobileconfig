@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>PayloadContent</key>
+    <array>
+        <dict>
+            <key>PayloadType</key>
+            <string>com.apple.system-extension-policy</string>
+            <key>PayloadIdentifier</key>
+            <string>dev.probello.Parvitar.sysext-policy</string>
+            <key>PayloadUUID</key>
+            <string>A1B2C3D4-E5F6-7890-ABCD-EF1234567890</string>
+            <key>PayloadVersion</key>
+            <integer>1</integer>
+            <key>AllowedSystemExtensions</key>
+            <dict>
+                <key>QMLVG482FY</key>
+                <array>
+                    <string>dev.probello.Parvitar.Extension</string>
+                </array>
+            </dict>
+        </dict>
+    </array>
+    <key>PayloadIdentifier</key>
+    <string>dev.probello.Parvitar.profile</string>
+    <key>PayloadUUID</key>
+    <string>F1E2D3C4-B5A6-9870-FEDC-BA0987654321</string>
+    <key>PayloadType</key>
+    <string>Configuration</string>
+    <key>PayloadScope</key>
+    <string>System</string>
+    <key>PayloadVersion</key>
+    <integer>1</integer>
+    <key>PayloadDisplayName</key>
+    <string>Parvitar Camera Extension Policy</string>
+    <key>PayloadDescription</key>
+    <string>Allows the Parvitar virtual camera system extension to be installed.</string>
+</dict>
+</plist>
