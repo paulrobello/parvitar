@@ -10,7 +10,7 @@ CONFIGURATION = Debug
 TEAM_ID = QMLVG482FY
 EXTENSION_BUNDLE_ID = dev.probello.Parvitar.Extension
 
-.PHONY: all build test lint fmt typecheck checkall clean generate install uninstall run extension-status extension-uninstall uninstall-extension extension-reset reset-extensions validate-extension-layout
+.PHONY: all build test lint fmt typecheck checkall clean pre-commit pre-commit-update generate install uninstall run extension-status extension-uninstall uninstall-extension extension-reset reset-extensions validate-extension-layout
 
 # Default target
 all: build
@@ -85,6 +85,14 @@ validate-extension-layout:
 
 # Run all checks
 checkall: fmt lint build validate-extension-layout test
+
+# Run all pre-commit hooks against the whole tree
+pre-commit:
+	pre-commit run --all-files
+
+# Update pinned pre-commit hook revisions
+pre-commit-update:
+	pre-commit autoupdate
 
 # Clean build artifacts
 clean:
