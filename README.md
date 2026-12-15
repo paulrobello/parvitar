@@ -6,6 +6,7 @@ Parvitar is a macOS virtual camera app that tracks your face through the webcam 
 
 - [Overview](#overview)
 - [Features](#features)
+- [Screenshots](#screenshots)
 - [Requirements](#requirements)
 - [Getting Started](#getting-started)
 - [Architecture](#architecture)
@@ -34,6 +35,14 @@ The project targets macOS 15.0+, is built with Swift 6.0 and SwiftUI, and uses X
 - **Emotes:** one-click VRM expression presets (joy, angry, sad, fun, blink, and vowel mouth shapes) plus manual eye, mouth, and head-tilt controls for the pixel avatar.
 - **Virtual camera output:** selectable output profiles and extension-side fallback (color bars or a chosen image) when avatar frames are unavailable.
 - **Status-aware preview:** the preview keeps loading, error, and paused states visible while the pipeline continues emitting fallback frames to the virtual camera.
+
+## Screenshots
+
+The three avatar styles with live face tracking, shown in the main window. Each frame is emitted to the virtual camera and to the preview; the status bar reports FPS, tracking state, hand gestures, and whether a video app is receiving output.
+
+| VRM 3D | Pixel 2D | Procedural |
+| --- | --- | --- |
+| ![VRM 3D avatar rendered with RealityKit](docs/screenshots/vrm-3d.png) | ![Pixel 2D avatar from full-image sprite swap](docs/screenshots/pixel-2d.png) | ![Procedural Core Graphics avatar with hand tracking](docs/screenshots/procedural.png) |
 
 ## Requirements
 
