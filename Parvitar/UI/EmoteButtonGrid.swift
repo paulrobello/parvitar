@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Paul Robello
 
 import SwiftUI
-import VRMSceneKit
+import VRMRealityKit
 
 /// Grid of emote buttons that trigger VRM blendshape presets.
 struct EmoteButtonGrid: View {
@@ -11,20 +11,20 @@ struct EmoteButtonGrid: View {
     private struct Emote {
         let label: String
         let icon: String
-        let preset: BlendShapePreset
+        let preset: ExpressionPreset
     }
 
     private let emotes: [Emote] = [
-        .init(label: "Joy", icon: "face.smiling", preset: .joy),
+        .init(label: "Joy", icon: "face.smiling", preset: .happy),
         .init(label: "Angry", icon: "flame", preset: .angry),
-        .init(label: "Sad", icon: "cloud.rain", preset: .sorrow),
-        .init(label: "Fun", icon: "sparkles", preset: .fun),
+        .init(label: "Sad", icon: "cloud.rain", preset: .sad),
+        .init(label: "Fun", icon: "sparkles", preset: .relaxed),
         .init(label: "Blink", icon: "eye.slash", preset: .blink),
-        .init(label: "A", icon: "a.circle", preset: .a),
-        .init(label: "I", icon: "i.circle", preset: .i),
-        .init(label: "U", icon: "u.circle", preset: .u),
-        .init(label: "E", icon: "e.circle", preset: .e),
-        .init(label: "O", icon: "o.circle", preset: .o)
+        .init(label: "A", icon: "a.circle", preset: .aa),
+        .init(label: "I", icon: "i.circle", preset: .ih),
+        .init(label: "U", icon: "u.circle", preset: .ou),
+        .init(label: "E", icon: "e.circle", preset: .ee),
+        .init(label: "O", icon: "o.circle", preset: .oh)
     ]
 
     private let columns = [

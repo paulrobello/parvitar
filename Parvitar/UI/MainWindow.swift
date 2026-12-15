@@ -3,7 +3,6 @@
 
 import Combine
 import SwiftUI
-import VRMSceneKit
 
 /// Main application window with avatar preview, controls, and debug overlays.
 struct MainWindow: View {

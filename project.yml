@@ -2,7 +2,7 @@ name: Parvitar
 options:
   bundleIdPrefix: dev.probello
   deploymentTarget:
-    macOS: "14.0"
+    macOS: "15.0"
   xcodeVersion: "26.2"
   createIntermediateGroups: true
   defaultConfig: Debug
@@ -10,7 +10,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: "QMLVG482FY"
     ENABLE_HARDENED_RUNTIME: true
@@ -18,7 +18,7 @@ settings:
 packages:
   VRMKit:
     url: https://github.com/tattn/VRMKit.git
-    from: "0.7.1"
+    from: "0.12.0"
 
 targets:
   Parvitar:
@@ -52,10 +52,10 @@ targets:
       - package: VRMKit
         product: VRMKit
       - package: VRMKit
-        product: VRMSceneKit
+        product: VRMRealityKit
       - sdk: CoreMediaIO.framework
       - sdk: AVFoundation.framework
-      - sdk: SceneKit.framework
+      - sdk: RealityKit.framework
       - sdk: Metal.framework
       - sdk: SystemExtensions.framework
       - sdk: CoreImage.framework

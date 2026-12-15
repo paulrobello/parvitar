@@ -5,21 +5,18 @@ import AppKit
 import CoreVideo
 import Foundation
 import os
-import SceneKit
+import RealityKit
 import simd
-import VRMKit
-import VRMSceneKit
+import VRMRealityKit
 
 /// Errors that can occur when loading a VRM model.
 enum VRMLoadError: LocalizedError {
     case fileUnreadable(String, String)
-    case unsupportedVersion(String)
     case parseFailed(String)
 
     var errorDescription: String? {
         switch self {
         case let .fileUnreadable(name, reason): "Cannot read \(name): \(reason)"
-        case let .unsupportedVersion(msg): msg
         case let .parseFailed(msg): "Failed to parse VRM: \(msg)"
         }
     }
@@ -27,7 +24,7 @@ enum VRMLoadError: LocalizedError {
 
 /// Renders a VRM avatar driven by face tracking blendshape data.
 ///
-/// Uses VRMSceneKit (SceneKit-based) for macOS 14+ compatibility.
+/// Uses RealityKit for VRM 0.x and 1.0 models.
 /// Maps ARKit-compatible blendshapes from the tracker to VRM blend shape presets,
 /// and applies head rotation to the humanoid skeleton.
 @MainActor
@@ -46,9 +43,9 @@ final class VRMAvatarRenderer: AvatarRenderer {
         var hand: HandData
         var isLeft: Bool
         var rigPose: ArmIKRigPose?
-        var upperBone: Humanoid.Bones
-        var lowerBone: Humanoid.Bones
-        var handBone: Humanoid.Bones
+        var upperBone: HumanoidBone
+        var lowerBone: HumanoidBone
+        var handBone: HumanoidBone
     }
 
     private struct ArmChainScoreContext {
@@ -71,11 +68,12 @@ final class VRMAvatarRenderer: AvatarRenderer {
         category: "VRMAvatarRenderer"
     )
 
-    private var offscreenRenderer: OffscreenRendererInternal?
-    private var vrmScene: VRMScene?
-    private var vrmNode: VRMNode?
+    private var offscreenRenderer: OffscreenRenderer?
+    private var vrmNode: VRMEntity?
     private var latestData = BlendshapeData.empty
-    private let startTime = CACurrentMediaTime()
+    private var lastFrameTime: TimeInterval?
+    private var loadGeneration = 0
+    private var restHeadRotations: [HumanoidBone: simd_quatf] = [:]
 
     /// Whether to mirror horizontal movements (yaw, roll).
     var mirrorMode = true
@@ -99,24 +97,24 @@ final class VRMAvatarRenderer: AvatarRenderer {
     /// Camera vertical offset as fraction of model height (0 = auto).
     var cameraHeightOffset: Float = 0.0
     /// Reference to the camera node for live updates.
-    private var cameraNode: SCNNode?
+    private var cameraNode: Entity?
     /// Base model height used for camera positioning.
     private var modelHeight: Float = 1.5
     /// Base look-at Y coordinate.
     private var baseLookAtY: Float = 1.0
     /// Rest model position for additive head-translation offsets.
-    private var baseModelPosition = SCNVector3(0, 0, 0)
+    private var baseModelPosition = SIMD3<Float>.zero
 
     // MARK: - Emotes
 
     /// Active emotes with their remaining intensity (fades from 1.0 → 0.0).
-    private var activeEmotes: [BlendShapePreset: Float] = [:]
+    private var activeEmotes: [ExpressionPreset: Float] = [:]
     /// Duration in seconds for an emote to fully fade out.
     private let emoteFadeDuration: Float = 1.5
     /// Duration in seconds the emote stays at peak before fading.
     private let emoteHoldDuration: Float = 0.5
     /// Tracks time since each emote was triggered.
-    private var emoteTriggerTimes: [BlendShapePreset: TimeInterval] = [:]
+    private var emoteTriggerTimes: [ExpressionPreset: TimeInterval] = [:]
 
     // MARK: - Hand IK
 
@@ -132,7 +130,7 @@ final class VRMAvatarRenderer: AvatarRenderer {
     private var rightArmRigPose: ArmIKRigPose?
 
     /// Triggers an emote that plays at full intensity then fades out.
-    func triggerEmote(_ preset: BlendShapePreset) {
+    func triggerEmote(_ preset: ExpressionPreset) {
         activeEmotes[preset] = 1.0
         emoteTriggerTimes[preset] = CACurrentMediaTime()
     }
@@ -142,9 +140,8 @@ final class VRMAvatarRenderer: AvatarRenderer {
     func loadModel(from url: URL) async throws {
         logger.info("Loading VRM model: \(url.lastPathComponent)")
 
-        // Read file data while security-scoped access may be active.
-        // This avoids issues where VRMSceneLoader's internal Data(contentsOf:)
-        // fails because the security scope has expired.
+        loadGeneration += 1
+        let generation = loadGeneration
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
 
@@ -156,36 +153,47 @@ final class VRMAvatarRenderer: AvatarRenderer {
             throw VRMLoadError.fileUnreadable(url.lastPathComponent, error.localizedDescription)
         }
 
-        // Try loading as VRM 0.x (the only version VRMSceneKit fully supports)
-        let loader: VRMSceneLoader
+        let node: VRMEntity
         do {
-            loader = try VRMSceneLoader(withData: data)
+            let loader = try VRMEntityLoader(
+                withData: data, rootDirectory: url.deletingLastPathComponent(),
+                outputColorSpace: .sRGB, compensatesToneMapping: false, preparesFirstPerson: false
+            )
+            node = try await loader.loadEntity()
         } catch {
-            // Check if this is a VRM 1.0 file
-            if (try? VRM1(data: data)) != nil {
-                logger.error("VRM 1.0 file detected — not supported by current renderer")
-                throw VRMLoadError.unsupportedVersion("VRM 1.0 files are not yet supported. Please use a VRM 0.x model.")
-            }
-            logger.error("Failed to parse VRM: \(error.localizedDescription)")
             throw VRMLoadError.parseFailed(error.localizedDescription)
         }
+        try Task.checkCancellation()
+        guard generation == loadGeneration else { throw CancellationError() }
 
-        let scene = try loader.loadScene()
+        node.isAutomaticUpdateEnabled = false
+        if node.frontDirection.z < 0 {
+            node.orientation = simd_quatf(angle: .pi, axis: SIMD3(0, 1, 0))
+        }
+        let root = Entity()
+        root.addChild(node)
+        let camera = Entity()
+        var component = PerspectiveCameraComponent(near: 0.01, far: 100, fieldOfViewInDegrees: 30)
+        component.fieldOfViewOrientation = .vertical
+        camera.components.set(component)
+        let renderer = try OffscreenRenderer(content: root, camera: camera)
 
-        vrmScene = scene
-        vrmNode = scene.vrmNode
-        baseModelPosition = scene.vrmNode.position
-
-        // Rotate model 180° so it faces the camera at +Z
-        scene.vrmNode.eulerAngles.y = .pi
-
-        setupScene(scene)
-        poseArmsDown(scene.vrmNode)
-        captureArmRigPoses(scene.vrmNode)
-        setupOffscreenRenderer(scene: scene)
+        vrmNode = node
+        cameraNode = camera
+        offscreenRenderer = renderer
+        lastFrameTime = nil
+        baseModelPosition = node.position
+        restHeadRotations.removeAll()
+        for bone: HumanoidBone in [.head, .neck] {
+            restHeadRotations[bone] = node.entity(for: bone)?.orientation
+        }
+        setupScene(root, model: node)
+        poseArmsDown(node)
+        captureArmRigPoses(node)
+        updateBackground()
 
         isReady = true
-        logger.info("VRM model loaded — node: \(scene.vrmNode.name ?? "unnamed")")
+        logger.info("VRM model loaded — node: \(node.name)")
     }
 
     func updateBlendshapes(_ data: BlendshapeData) {
@@ -200,18 +208,19 @@ final class VRMAvatarRenderer: AvatarRenderer {
         applyHeadTranslation(to: vrmNode, from: latestData)
         applyHandArmIK(to: vrmNode, from: latestData)
 
-        // Update spring bone physics
-        let elapsed = CACurrentMediaTime() - startTime
-        vrmNode.update(at: elapsed)
-
-        return offscreenRenderer.render(atTime: elapsed)
+        let now = CACurrentMediaTime()
+        let deltaTime = min(now - (lastFrameTime ?? now), 0.1)
+        lastFrameTime = now
+        vrmNode.invalidateSkinPose()
+        vrmNode.update(deltaTime: deltaTime)
+        return offscreenRenderer.render(deltaTime: deltaTime)
     }
 
     func cleanup() {
-        offscreenRenderer?.cleanup()
+        loadGeneration += 1
         offscreenRenderer = nil
-        vrmScene = nil
         vrmNode = nil
+        cameraNode = nil
         leftArmRigPose = nil
         rightArmRigPose = nil
         isReady = false
@@ -221,33 +230,25 @@ final class VRMAvatarRenderer: AvatarRenderer {
     // MARK: - Arm Pose
 
     /// Rotates the arms down from T-pose to a natural resting position.
-    private func poseArmsDown(_ node: VRMNode) {
-        // Upper arms: rotate around Z to bring down from T-pose.
-        // Model faces +Z (rotated 180° around Y), so left arm Z+ = down, right arm Z- = down.
-        let armAngle: Float = 65 * .pi / 180 // degrees down from T-pose
-
-        if let leftUpperArm = node.humanoid.node(for: .leftUpperArm) {
-            leftUpperArm.eulerAngles = SCNVector3(0, 0, armAngle)
-        }
-        if let rightUpperArm = node.humanoid.node(for: .rightUpperArm) {
-            rightUpperArm.eulerAngles = SCNVector3(0, 0, -armAngle)
-        }
-
-        // Slight elbow bend for natural resting look
+    private func poseArmsDown(_ node: VRMEntity) {
+        let armAngle: Float = 65 * .pi / 180
         let elbowBend: Float = 15 * .pi / 180
-
-        if let leftLowerArm = node.humanoid.node(for: .leftLowerArm) {
-            leftLowerArm.eulerAngles = SCNVector3(0, elbowBend, 0)
-        }
-        if let rightLowerArm = node.humanoid.node(for: .rightLowerArm) {
-            rightLowerArm.eulerAngles = SCNVector3(0, -elbowBend, 0)
+        let facing: Float = node.frontDirection.z < 0 ? 1 : -1
+        for (bone, rotation): (HumanoidBone, simd_quatf) in [
+            (.leftUpperArm, simd_quatf(angle: armAngle * facing, axis: SIMD3(0, 0, 1))),
+            (.rightUpperArm, simd_quatf(angle: -armAngle * facing, axis: SIMD3(0, 0, 1))),
+            (.leftLowerArm, simd_quatf(angle: elbowBend, axis: SIMD3(0, 1, 0))),
+            (.rightLowerArm, simd_quatf(angle: -elbowBend, axis: SIMD3(0, 1, 0)))
+        ] {
+            guard let joint = node.entity(for: bone) else { continue }
+            joint.orientation = rotation * joint.orientation
         }
 
         logger.debug("Arms posed down from T-pose")
     }
 
     /// Captures arm rest-pose data used by the runtime IK solver.
-    private func captureArmRigPoses(_ node: VRMNode) {
+    private func captureArmRigPoses(_ node: VRMEntity) {
         leftArmRigPose = captureArmRigPose(
             node,
             upperBone: .leftUpperArm,
@@ -263,28 +264,28 @@ final class VRMAvatarRenderer: AvatarRenderer {
     }
 
     private func captureArmRigPose(
-        _ node: VRMNode,
-        upperBone: Humanoid.Bones,
-        lowerBone: Humanoid.Bones,
-        handBone: Humanoid.Bones
+        _ node: VRMEntity,
+        upperBone: HumanoidBone,
+        lowerBone: HumanoidBone,
+        handBone: HumanoidBone
     ) -> ArmIKRigPose? {
-        guard let upper = node.humanoid.node(for: upperBone),
-              let lower = node.humanoid.node(for: lowerBone),
-              let hand = node.humanoid.node(for: handBone),
+        guard let upper = node.entity(for: upperBone),
+              let lower = node.entity(for: lowerBone),
+              let hand = node.entity(for: handBone),
               let upperParent = upper.parent,
               let lowerParent = lower.parent
         else {
             return nil
         }
 
-        let upperWorld = upper.simdWorldPosition
-        let lowerWorld = lower.simdWorldPosition
-        let handWorld = hand.simdWorldPosition
+        let upperWorld = upper.position(relativeTo: nil)
+        let lowerWorld = lower.position(relativeTo: nil)
+        let handWorld = hand.position(relativeTo: nil)
 
-        let upperInParent = upperParent.simdConvertPosition(upperWorld, from: nil)
-        let lowerInUpperParent = upperParent.simdConvertPosition(lowerWorld, from: nil)
-        let lowerInParent = lowerParent.simdConvertPosition(lowerWorld, from: nil)
-        let handInLowerParent = lowerParent.simdConvertPosition(handWorld, from: nil)
+        let upperInParent = upperParent.convert(position: upperWorld, from: nil)
+        let lowerInUpperParent = upperParent.convert(position: lowerWorld, from: nil)
+        let lowerInParent = lowerParent.convert(position: lowerWorld, from: nil)
+        let handInLowerParent = lowerParent.convert(position: handWorld, from: nil)
 
         let upperDirection = VRMHandIKMath.normalizeSafe(
             lowerInUpperParent - upperInParent,
@@ -296,9 +297,9 @@ final class VRMAvatarRenderer: AvatarRenderer {
         )
 
         return ArmIKRigPose(
-            upperRestOrientation: upper.simdOrientation,
-            lowerRestOrientation: lower.simdOrientation,
-            handRestOrientation: hand.simdOrientation,
+            upperRestOrientation: upper.orientation,
+            lowerRestOrientation: lower.orientation,
+            handRestOrientation: hand.orientation,
             upperRestDirectionInParent: upperDirection,
             lowerRestDirectionInParent: lowerDirection,
             upperLength: max(0.001, simd_length(lowerWorld - upperWorld)),
@@ -306,7 +307,7 @@ final class VRMAvatarRenderer: AvatarRenderer {
         )
     }
 
-    private func applyHandArmIK(to node: VRMNode, from data: BlendshapeData) {
+    private func applyHandArmIK(to node: VRMEntity, from data: BlendshapeData) {
         guard isHandIKEnabled else { return }
 
         let leftConfig = ArmIKConfig(
@@ -330,13 +331,13 @@ final class VRMAvatarRenderer: AvatarRenderer {
     }
 
     private func applyArmIK(
-        on node: VRMNode,
+        on node: VRMEntity,
         config: ArmIKConfig
     ) {
         guard let rigPose = config.rigPose,
-              let upper = node.humanoid.node(for: config.upperBone),
-              let lower = node.humanoid.node(for: config.lowerBone),
-              let handNode = node.humanoid.node(for: config.handBone),
+              let upper = node.entity(for: config.upperBone),
+              let lower = node.entity(for: config.lowerBone),
+              let handNode = node.entity(for: config.handBone),
               let upperParent = upper.parent,
               let lowerParent = lower.parent
         else {
@@ -351,7 +352,7 @@ final class VRMAvatarRenderer: AvatarRenderer {
             return
         }
 
-        let shoulderWorld = upper.simdWorldPosition
+        let shoulderWorld = upper.position(relativeTo: nil)
         let palmSpan = resolvePalmSpan(hand)
         let rawTarget = VRMHandIKMath.wristTarget(
             wrist: wrist,
@@ -384,8 +385,8 @@ final class VRMAvatarRenderer: AvatarRenderer {
             return
         }
 
-        let upperPositionInParent = upperParent.simdConvertPosition(shoulderWorld, from: nil)
-        let elbowInUpperParent = upperParent.simdConvertPosition(chain.elbow, from: nil)
+        let upperPositionInParent = upperParent.convert(position: shoulderWorld, from: nil)
+        let elbowInUpperParent = upperParent.convert(position: chain.elbow, from: nil)
         let upperDesiredDirection = VRMHandIKMath.normalizeSafe(
             elbowInUpperParent - upperPositionInParent,
             fallback: rigPose.upperRestDirectionInParent
@@ -396,14 +397,14 @@ final class VRMAvatarRenderer: AvatarRenderer {
             desiredDirectionInParent: upperDesiredDirection
         )
 
-        let blendedUpper = simd_slerp(upper.simdOrientation, upperTargetOrientation, ikBlendFactor)
-        upper.simdOrientation = blendedUpper
+        let blendedUpper = simd_slerp(upper.orientation, upperTargetOrientation, ikBlendFactor)
+        upper.orientation = blendedUpper
 
         // Recompute lower-arm direction after upper-arm has moved so the solve stays in the
         // correct parent frame and does not drift behind the torso.
-        let lowerWorld = lower.simdWorldPosition
-        let lowerPositionInParent = lowerParent.simdConvertPosition(lowerWorld, from: nil)
-        let wristInLowerParent = lowerParent.simdConvertPosition(chain.wrist, from: nil)
+        let lowerWorld = lower.position(relativeTo: nil)
+        let lowerPositionInParent = lowerParent.convert(position: lowerWorld, from: nil)
+        let wristInLowerParent = lowerParent.convert(position: chain.wrist, from: nil)
         let lowerDesiredDirection = VRMHandIKMath.normalizeSafe(
             wristInLowerParent - lowerPositionInParent,
             fallback: rigPose.lowerRestDirectionInParent
@@ -413,23 +414,23 @@ final class VRMAvatarRenderer: AvatarRenderer {
             restDirectionInParent: rigPose.lowerRestDirectionInParent,
             desiredDirectionInParent: lowerDesiredDirection
         )
-        lower.simdOrientation = simd_slerp(lower.simdOrientation, lowerTargetOrientation, ikBlendFactor)
-        handNode.simdOrientation = simd_slerp(
-            handNode.simdOrientation,
+        lower.orientation = simd_slerp(lower.orientation, lowerTargetOrientation, ikBlendFactor)
+        handNode.orientation = simd_slerp(
+            handNode.orientation,
             handOrientationTarget(for: hand, isLeft: config.isLeft, rest: rigPose.handRestOrientation),
             ikBlendFactor * 0.8
         )
     }
 
     private func relaxArm(
-        upper: SCNNode,
-        lower: SCNNode,
-        hand: SCNNode,
+        upper: Entity,
+        lower: Entity,
+        hand: Entity,
         rigPose: ArmIKRigPose
     ) {
-        upper.simdOrientation = simd_slerp(upper.simdOrientation, rigPose.upperRestOrientation, ikRelaxBlendFactor)
-        lower.simdOrientation = simd_slerp(lower.simdOrientation, rigPose.lowerRestOrientation, ikRelaxBlendFactor)
-        hand.simdOrientation = simd_slerp(hand.simdOrientation, rigPose.handRestOrientation, ikRelaxBlendFactor)
+        upper.orientation = simd_slerp(upper.orientation, rigPose.upperRestOrientation, ikRelaxBlendFactor)
+        lower.orientation = simd_slerp(lower.orientation, rigPose.lowerRestOrientation, ikRelaxBlendFactor)
+        hand.orientation = simd_slerp(hand.orientation, rigPose.handRestOrientation, ikRelaxBlendFactor)
     }
 
     private func orientation(
@@ -447,7 +448,7 @@ final class VRMAvatarRenderer: AvatarRenderer {
         )
 
         let dotValue = simd_dot(restDirection, desiredDirection)
-        let delta: simd_quatf = if dotValue < -0.999 {
+        let delta = if dotValue < -0.999 {
             simd_quatf(angle: .pi, axis: SIMD3<Float>(0, 1, 0))
         } else {
             simd_quatf(from: restDirection, to: desiredDirection)
@@ -494,7 +495,7 @@ final class VRMAvatarRenderer: AvatarRenderer {
     ) -> SIMD3<Float> {
         guard let cameraNode else { return target }
 
-        let cameraWorld = cameraNode.simdWorldPosition
+        let cameraWorld = cameraNode.position(relativeTo: nil)
         let toCamera = VRMHandIKMath.normalizeSafe(
             cameraWorld - shoulderWorld,
             fallback: SIMD3<Float>(0, 0, 1)
@@ -540,7 +541,7 @@ final class VRMAvatarRenderer: AvatarRenderer {
         guard !candidates.isEmpty else { return nil }
         guard let cameraNode else { return candidates.first?.solution }
 
-        let cameraWorld = cameraNode.simdWorldPosition
+        let cameraWorld = cameraNode.position(relativeTo: nil)
         let toCamera = VRMHandIKMath.normalizeSafe(
             cameraWorld - shoulder,
             fallback: SIMD3<Float>(0, 0, 1)
@@ -597,7 +598,7 @@ final class VRMAvatarRenderer: AvatarRenderer {
             return SIMD3<Float>(sign, 0, 0)
         }
 
-        let cameraWorld = cameraNode.simdWorldPosition
+        let cameraWorld = cameraNode.position(relativeTo: nil)
         let toCamera = VRMHandIKMath.normalizeSafe(
             cameraWorld - shoulderWorld,
             fallback: SIMD3<Float>(0, 0, 1)
@@ -642,58 +643,23 @@ final class VRMAvatarRenderer: AvatarRenderer {
 
     // MARK: - Scene Setup
 
-    private func setupScene(_ scene: VRMScene) {
-        // Compute model bounds to auto-position the camera
-        let (bbMin, bbMax) = scene.vrmNode.boundingBox
-        let height = Float(bbMax.y)
-        logger.info("Model bounding box: min=(\(bbMin.x), \(bbMin.y), \(bbMin.z)) max=(\(bbMax.x), \(bbMax.y), \(bbMax.z))")
-
-        // Fallback for models with degenerate bounds
-        modelHeight = height > 0.01 ? height : 1.5
-        baseLookAtY = modelHeight * 0.75
-
-        let mh = modelHeight
-        let ly = baseLookAtY
-        logger.info("Camera setup: modelHeight=\(mh), baseLookAtY=\(ly)")
-
-        // Camera
-        let camNode = SCNNode()
-        camNode.camera = SCNCamera()
-        camNode.camera?.zNear = 0.01
-        camNode.camera?.zFar = 100
-        camNode.camera?.fieldOfView = 30
-        scene.rootNode.addChildNode(camNode)
-        cameraNode = camNode
+    private func setupScene(_ root: Entity, model: VRMEntity) {
+        let bounds = model.visualBounds(relativeTo: nil)
+        let height = bounds.extents.y
+        modelHeight = height.isFinite && height > 0.01 ? height : 1.5
+        baseLookAtY = (bounds.min.y.isFinite ? bounds.min.y : 0) + modelHeight * 0.75
         updateCamera()
 
-        // Ambient light for base illumination
-        let ambientLight = SCNNode()
-        ambientLight.light = SCNLight()
-        ambientLight.light?.type = .ambient
-        ambientLight.light?.color = NSColor(white: 0.4, alpha: 1.0)
-        scene.rootNode.addChildNode(ambientLight)
-
-        // Key light from upper-right front
-        let keyLight = SCNNode()
-        keyLight.light = SCNLight()
-        keyLight.light?.type = .directional
-        keyLight.light?.color = NSColor(white: 0.8, alpha: 1.0)
-        keyLight.light?.castsShadow = false
-        keyLight.position = SCNVector3(modelHeight * 0.7, modelHeight * 1.4, modelHeight * 0.7)
-        keyLight.look(at: SCNVector3(0, baseLookAtY, 0))
-        scene.rootNode.addChildNode(keyLight)
-
-        // Fill light from left
-        let fillLight = SCNNode()
-        fillLight.light = SCNLight()
-        fillLight.light?.type = .directional
-        fillLight.light?.color = NSColor(white: 0.3, alpha: 1.0)
-        fillLight.position = SCNVector3(-modelHeight * 0.7, modelHeight * 1.0, modelHeight * 0.35)
-        fillLight.look(at: SCNVector3(0, baseLookAtY, 0))
-        scene.rootNode.addChildNode(fillLight)
-
-        // Apply background
-        applyBackground(to: scene)
+        let target = SIMD3<Float>(0, baseLookAtY, 0)
+        for (position, intensity): (SIMD3<Float>, Float) in [
+            (SIMD3(0.7, 1.4, 0.7), 1600),
+            (SIMD3(-0.7, 1.0, 0.35), 600)
+        ] {
+            let light = DirectionalLight()
+            light.light.intensity = intensity
+            root.addChild(light)
+            light.look(at: target, from: position * modelHeight, relativeTo: nil)
+        }
     }
 
     // MARK: - Camera Control
@@ -710,8 +676,8 @@ final class VRMAvatarRenderer: AvatarRenderer {
         let camZ = distance * cos(cameraOrbit)
         let camY = lookAtY + modelHeight * 0.03
 
-        cameraNode.position = SCNVector3(camX, camY, camZ)
-        cameraNode.look(at: SCNVector3(0, lookAtY - modelHeight * 0.02, 0))
+        cameraNode.look(at: SIMD3(0, lookAtY - modelHeight * 0.02, 0),
+                        from: SIMD3(camX, camY, camZ), relativeTo: nil)
     }
 
     /// Resets camera to default position.
@@ -724,52 +690,27 @@ final class VRMAvatarRenderer: AvatarRenderer {
 
     /// Updates the scene background based on the current background settings.
     func updateBackground() {
-        guard let scene = vrmScene else { return }
-        applyBackground(to: scene)
-    }
-
-    private func applyBackground(to scene: SCNScene) {
+        guard let offscreenRenderer else { return }
+        var color = backgroundColor
+        var image: CGImage?
         switch backgroundMode {
         case .solidColor:
-            scene.background.contents = backgroundColor
-
+            break
         case .customImage:
             if let url = backgroundImageURL {
                 let accessing = url.startAccessingSecurityScopedResource()
                 defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-                if let image = NSImage(contentsOf: url) {
-                    scene.background.contents = image
-                } else {
+                image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+                if image == nil {
                     logger.warning("Failed to load background image: \(url.lastPathComponent)")
-                    scene.background.contents = backgroundColor
                 }
-            } else {
-                scene.background.contents = backgroundColor
             }
-
         case .greenScreen:
-            scene.background.contents = NSColor(red: 0, green: 1, blue: 0, alpha: 1)
-
+            color = NSColor(red: 0, green: 1, blue: 0, alpha: 1)
         case .transparent:
-            scene.background.contents = NSColor.clear
+            color = .clear
         }
-    }
-
-    private func setupOffscreenRenderer(scene: SCNScene) {
-        do {
-            let renderer = try OffscreenRendererInternal(
-                width: ParvitarConstants.defaultWidth,
-                height: ParvitarConstants.defaultHeight
-            )
-            renderer.scene = scene
-            // Find camera node we added
-            if let cameraNode = scene.rootNode.childNodes.first(where: { $0.camera != nil }) {
-                renderer.pointOfView = cameraNode
-            }
-            offscreenRenderer = renderer
-        } catch {
-            logger.error("Failed to create offscreen renderer: \(error.localizedDescription)")
-        }
+        offscreenRenderer.setBackground(color: color, image: image)
     }
 
     // MARK: - Blendshape Mapping (ARKit → VRM)
@@ -778,26 +719,46 @@ final class VRMAvatarRenderer: AvatarRenderer {
     ///
     /// VRM presets are coarser than ARKit — we combine multiple ARKit shapes
     /// into each VRM preset for natural-looking expressions.
-    private func applyBlendshapes(to node: VRMNode, from data: BlendshapeData) {
-        guard data.isFaceDetected else {
-            // Reset to neutral when no face detected
-            resetBlendshapes(node)
-            return
+    private func applyBlendshapes(to node: VRMEntity, from data: BlendshapeData) {
+        guard let instance = node.instance else { return }
+        var weights: [ExpressionKey: Float] = [:]
+        for preset in ExpressionPreset.allCases {
+            weights[.preset(preset)] = 0
         }
+        if data.isFaceDetected {
+            applyTrackedExpressions(from: data, to: &weights)
+        } else {
+            weights[.preset(.neutral)] = 1
+        }
+        updateEmotes()
+        for (preset, intensity) in activeEmotes {
+            weights[.preset(preset)] = intensity
+        }
+        if data.isFaceDetected {
+            applyGestureOverrides(to: &weights, gestures: data.gestures)
+        }
+        instance.setExpressions(weights)
+    }
 
+    private func applyTrackedExpressions(from data: BlendshapeData, to weights: inout [ExpressionKey: Float]) {
         // --- Blink ---
         let blinkL = data[.eyeBlinkLeft]
         let blinkR = data[.eyeBlinkRight]
 
-        node.setBlendShape(value: CGFloat(blinkL), for: .preset(.blinkL))
-        node.setBlendShape(value: CGFloat(blinkR), for: .preset(.blinkR))
-        node.setBlendShape(value: CGFloat(min(blinkL, blinkR)), for: .preset(.blink))
+        if let instance = vrmNode?.instance,
+           instance.expressionHandle(for: .preset(.blinkLeft)) != nil,
+           instance.expressionHandle(for: .preset(.blinkRight)) != nil {
+            weights[.preset(.blinkLeft)] = blinkL
+            weights[.preset(.blinkRight)] = blinkR
+        } else {
+            weights[.preset(.blink)] = max(blinkL, blinkR)
+        }
 
         // --- Joy (smile) ---
         let smileL = data[.mouthSmileLeft]
         let smileR = data[.mouthSmileRight]
         let joy = (smileL + smileR) / 2.0
-        node.setBlendShape(value: CGFloat(joy), for: .preset(.joy))
+        weights[.preset(.happy)] = joy
 
         // --- Angry (brow down + squint) ---
         let browDownL = data[.browDownLeft]
@@ -805,14 +766,14 @@ final class VRMAvatarRenderer: AvatarRenderer {
         let squintL = data[.eyeSquintLeft]
         let squintR = data[.eyeSquintRight]
         let angry = ((browDownL + browDownR) / 2.0 * 0.7) + ((squintL + squintR) / 2.0 * 0.3)
-        node.setBlendShape(value: CGFloat(angry), for: .preset(.angry))
+        weights[.preset(.angry)] = angry
 
         // --- Sorrow (frown + brow inner up) ---
         let frownL = data[.mouthFrownLeft]
         let frownR = data[.mouthFrownRight]
         let browInnerUp = data[.browInnerUp]
         let sorrow = ((frownL + frownR) / 2.0 * 0.6) + (browInnerUp * 0.4)
-        node.setBlendShape(value: CGFloat(sorrow), for: .preset(.sorrow))
+        weights[.preset(.sad)] = sorrow
 
         // --- Fun (brow up + wide eyes) ---
         let browOuterUpL = data[.browOuterUpLeft]
@@ -820,7 +781,7 @@ final class VRMAvatarRenderer: AvatarRenderer {
         let eyeWideL = data[.eyeWideLeft]
         let eyeWideR = data[.eyeWideRight]
         let fun = ((browOuterUpL + browOuterUpR) / 2.0 * 0.5) + ((eyeWideL + eyeWideR) / 2.0 * 0.5)
-        node.setBlendShape(value: CGFloat(fun), for: .preset(.fun))
+        weights[.preset(.relaxed)] = fun
 
         // --- Visemes (mouth shapes for speech) ---
         let jawOpen = data[.jawOpen]
@@ -828,27 +789,21 @@ final class VRMAvatarRenderer: AvatarRenderer {
         let mouthFunnel = data[.mouthFunnel]
 
         // "A" — wide open mouth
-        node.setBlendShape(value: CGFloat(jawOpen * (1.0 - mouthPucker)), for: .preset(.a))
+        weights[.preset(.aa)] = jawOpen * (1.0 - mouthPucker)
 
         // "I" — slight open with smile
         let visemeI = min(1.0, jawOpen * 0.3 + joy * 0.5)
-        node.setBlendShape(value: CGFloat(visemeI), for: .preset(.i))
+        weights[.preset(.ih)] = visemeI
 
         // "U" — pursed lips
-        node.setBlendShape(value: CGFloat(mouthPucker), for: .preset(.u))
+        weights[.preset(.ou)] = mouthPucker
 
         // "E" — slight open, lips spread
         let visemeE = min(1.0, jawOpen * 0.4 + joy * 0.3)
-        node.setBlendShape(value: CGFloat(visemeE), for: .preset(.e))
+        weights[.preset(.ee)] = visemeE
 
         // "O" — round open mouth
-        node.setBlendShape(value: CGFloat(mouthFunnel), for: .preset(.o))
-
-        // --- Emotes (override tracked values when active) ---
-        updateEmotes()
-        for (preset, intensity) in activeEmotes where intensity > 0 {
-            node.setBlendShape(value: CGFloat(intensity), for: .preset(preset))
-        }
+        weights[.preset(.oh)] = mouthFunnel
 
         // --- Eye Gaze ---
         let lookUpL = data[.eyeLookUpLeft]
@@ -860,59 +815,40 @@ final class VRMAvatarRenderer: AvatarRenderer {
         let lookInR = data[.eyeLookInRight]
         let lookOutR = data[.eyeLookOutRight]
 
-        node.setBlendShape(value: CGFloat((lookUpL + lookUpR) / 2.0), for: .preset(.lookUp))
-        node.setBlendShape(value: CGFloat((lookDownL + lookDownR) / 2.0), for: .preset(.lookDown))
+        weights[.preset(.lookUp)] = (lookUpL + lookUpR) / 2.0
+        weights[.preset(.lookDown)] = (lookDownL + lookDownR) / 2.0
         // lookIn = towards nose; for VRM: lookLeft from avatar's perspective
-        node.setBlendShape(value: CGFloat((lookInL + lookOutR) / 2.0), for: .preset(.lookLeft))
-        node.setBlendShape(value: CGFloat((lookOutL + lookInR) / 2.0), for: .preset(.lookRight))
-
-        applyGestureOverrides(to: node, gestures: data.gestures)
+        weights[.preset(.lookLeft)] = (lookInL + lookOutR) / 2.0
+        weights[.preset(.lookRight)] = (lookOutL + lookInR) / 2.0
     }
 
-    private func applyGestureOverrides(to node: VRMNode, gestures: Set<HandGesture>) {
+    private func applyGestureOverrides(to weights: inout [ExpressionKey: Float], gestures: Set<HandGesture>) {
         if gestures.contains(.thumbsUp) {
-            node.setBlendShape(value: 0.95, for: .preset(.joy))
+            weights[.preset(.happy)] = 0.95
         }
         if gestures.contains(.peace) {
-            node.setBlendShape(value: 0.85, for: .preset(.fun))
+            weights[.preset(.relaxed)] = 0.85
         }
         if gestures.contains(.point) {
-            node.setBlendShape(value: 0.65, for: .preset(.angry))
+            weights[.preset(.angry)] = 0.65
         }
         if gestures.contains(.openPalm) {
-            node.setBlendShape(value: 0.35, for: .preset(.fun))
+            weights[.preset(.relaxed)] = 0.35
         }
-    }
-
-    private func resetBlendshapes(_ node: VRMNode) {
-        let presets: [BlendShapePreset] = [
-            .blink, .blinkL, .blinkR,
-            .joy, .angry, .sorrow, .fun,
-            .a, .i, .u, .e, .o,
-            .lookUp, .lookDown, .lookLeft, .lookRight,
-            .neutral
-        ]
-        for preset in presets {
-            node.setBlendShape(value: 0.0, for: .preset(preset))
-        }
-        node.setBlendShape(value: 1.0, for: .preset(.neutral))
     }
 
     // MARK: - Head Rotation
 
     /// Applies head pose from tracking data to the VRM humanoid skeleton.
     ///
-    /// Splits rotation between neck (30%) and head (70%) for natural movement.
-    /// Model is rotated 180° around Y, so pitch is negated and roll is negated
-    /// to compensate. Mirror mode additionally negates yaw only.
-    private func applyHeadRotation(to node: VRMNode, from data: BlendshapeData) {
+    /// Splits rotation between neck (30%) and head (70%).
+    private func applyHeadRotation(to node: VRMEntity, from data: BlendshapeData) {
         guard data.isFaceDetected else { return }
 
-        // Compensate for 180° model rotation around Y:
-        // X axis (pitch) and Z axis (roll) are flipped by the 180° Y rotation
-        var pitch = -data.headRotation.x
+        let facing: Float = node.frontDirection.z < 0 ? -1 : 1
+        var pitch = facing * data.headRotation.x
         var yaw = data.headRotation.y
-        var roll = -data.headRotation.z
+        var roll = facing * data.headRotation.z
 
         // Mirror mode: yaw and roll are reversed so avatar mirrors the viewer
         if mirrorMode {
@@ -933,27 +869,18 @@ final class VRMAvatarRenderer: AvatarRenderer {
         let clampedYaw = max(-maxHeadAngle, min(maxHeadAngle, yaw))
         let clampedRoll = max(-maxHeadAngle, min(maxHeadAngle, roll))
 
-        // Head gets 70% of rotation
-        if let headBone = node.humanoid.node(for: .head) {
-            headBone.eulerAngles = SCNVector3(
-                clampedPitch * 0.7,
-                clampedYaw * 0.7,
-                clampedRoll * 0.7
-            )
-        }
-
-        // Neck gets 30% of rotation
-        if let neckBone = node.humanoid.node(for: .neck) {
-            neckBone.eulerAngles = SCNVector3(
-                max(-maxNeckAngle, min(maxNeckAngle, clampedPitch * 0.3)),
-                max(-maxNeckAngle, min(maxNeckAngle, clampedYaw * 0.3)),
-                max(-maxNeckAngle, min(maxNeckAngle, clampedRoll * 0.3))
-            )
+        for (bone, share): (HumanoidBone, Float) in [(.head, 0.7), (.neck, 0.3)] {
+            let limit = bone == .head ? maxHeadAngle : maxNeckAngle
+            guard let joint = node.entity(for: bone), let rest = restHeadRotations[bone] else { continue }
+            let x = simd_quatf(angle: max(-limit, min(limit, clampedPitch * share)), axis: SIMD3(1, 0, 0))
+            let y = simd_quatf(angle: max(-limit, min(limit, clampedYaw * share)), axis: SIMD3(0, 1, 0))
+            let z = simd_quatf(angle: max(-limit, min(limit, clampedRoll * share)), axis: SIMD3(0, 0, 1))
+            joint.orientation = rest * z * y * x
         }
     }
 
     /// Applies coarse head translation as subtle model-root parallax.
-    private func applyHeadTranslation(to node: VRMNode, from data: BlendshapeData) {
+    private func applyHeadTranslation(to node: VRMEntity, from data: BlendshapeData) {
         guard data.isFaceDetected else {
             node.position = baseModelPosition
             return
@@ -967,14 +894,7 @@ final class VRMAvatarRenderer: AvatarRenderer {
         let ty = data.headTranslation.y
         let tz = data.headTranslation.z
 
-        let xOffset = CGFloat(tx * modelHeight * 0.28)
-        let yOffset = CGFloat(ty * modelHeight * 0.22)
-        let zOffset = CGFloat(-tz * modelHeight * 0.18)
-        node.position = SCNVector3(
-            baseModelPosition.x + xOffset,
-            baseModelPosition.y + yOffset,
-            baseModelPosition.z + zOffset
-        )
+        node.position = baseModelPosition + SIMD3(tx * 0.28, ty * 0.22, -tz * 0.18) * modelHeight
     }
 
     // MARK: - Emote Fade
@@ -999,38 +919,5 @@ final class VRMAvatarRenderer: AvatarRenderer {
                 }
             }
         }
-    }
-}
-
-// MARK: - Internal Offscreen Renderer Wrapper
-
-@MainActor
-private final class OffscreenRendererInternal {
-    let width: Int32
-    let height: Int32
-    private let renderer: OffscreenRenderer
-
-    var scene: SCNScene? {
-        get { renderer.scene }
-        set { renderer.scene = newValue }
-    }
-
-    var pointOfView: SCNNode? {
-        get { renderer.pointOfView }
-        set { renderer.pointOfView = newValue }
-    }
-
-    init(width: Int32, height: Int32) throws {
-        self.width = width
-        self.height = height
-        renderer = try OffscreenRenderer(width: width, height: height)
-    }
-
-    func render(atTime time: TimeInterval) -> CVPixelBuffer? {
-        renderer.render(atTime: time)
-    }
-
-    func cleanup() {
-        renderer.cleanup()
     }
 }

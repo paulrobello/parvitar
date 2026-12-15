@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Parvitar is a macOS virtual camera app that tracks facial expressions via the webcam and renders an animated avatar (3D VRM or 2D pixel sprites), outputting to a CoreMediaIO system extension that appears as a virtual camera in apps like Zoom.
 
-**Stack:** Swift 6.0, SwiftUI, macOS 14+, SceneKit, Vision, CoreMediaIO, Metal
+**Stack:** Swift 6.0, SwiftUI, macOS 15+, RealityKit, Vision, CoreMediaIO, Metal
 
 ## Build Commands
 
@@ -85,9 +85,9 @@ Large classes are split into `+Category` extension files. `VisionTracker` is spl
 
 ## VRM & Vision Quirks
 
-**VRM orientation:** Models face +Z. Camera is at +Z looking at origin. Model needs `eulerAngles.y = .pi` to face camera, which inverts pitch/roll — negate both in `applyHeadRotation()`. Mirror mode additionally negates yaw and roll.
+**VRM orientation:** VRM 0.x faces −Z and VRM 1.0 faces +Z. The RealityKit renderer rotates only 0.x models to face the camera at +Z and adjusts head pitch and roll accordingly. Mirror mode reverses yaw and roll.
 
-**VRMKit 0.7.1:** Only supports VRM 0.x files (not 1.0). Use `VRMSceneLoader(withData:)` for sandbox-safe loading.
+**VRMKit 0.12.0:** Supports VRM 0.x and 1.0 through `VRMEntityLoader(withData:)`. RealityKit renders to a Metal texture that is read back as a BGRA pixel buffer for the preview and virtual camera.
 
 **Vision framework (macOS):** `observation.yaw`/`.pitch` return nil for small angles — use landmark-based estimation as fallback. Landmark `normalizedPoints` are already in face bounding box 0-1 coords; do not divide by `boundingBox.height` again.
 

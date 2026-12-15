@@ -8,7 +8,8 @@ import QuartzCore
 /// A mock face tracker that generates synthetic blendshape data using sine waves.
 ///
 /// Useful for testing the avatar rendering pipeline without a camera.
-final class MockTracker: FaceTrackingEngine {
+@MainActor
+final class MockTracker: @preconcurrency FaceTrackingEngine {
     let name = "Mock Tracker"
     var isHandTrackingEnabled = false
     private(set) var isRunning = false
@@ -40,11 +41,11 @@ final class MockTracker: FaceTrackingEngine {
         isRunning = false
     }
 
-    func processFrame(_: CVPixelBuffer, timestamp: TimeInterval) -> BlendshapeData {
+    nonisolated func processFrame(_: CVPixelBuffer, timestamp: TimeInterval) -> BlendshapeData {
         generateSyntheticData(time: timestamp)
     }
 
-    private func generateSyntheticData(time: TimeInterval) -> BlendshapeData {
+    private nonisolated func generateSyntheticData(time: TimeInterval) -> BlendshapeData {
         var data = BlendshapeData.empty
         data.isFaceDetected = true
         data.timestamp = time

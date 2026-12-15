@@ -3,7 +3,7 @@
 
 import AppKit
 import Foundation
-import VRMSceneKit
+import VRMRealityKit
 
 @MainActor
 extension PipelineManager {
@@ -308,7 +308,7 @@ extension PipelineManager {
     }
 
     /// Triggers an emote on the active VRM renderer.
-    func triggerEmote(_ preset: VRMSceneKit.BlendShapePreset) {
+    func triggerEmote(_ preset: ExpressionPreset) {
         if let vrmRenderer = renderer as? VRMAvatarRenderer {
             vrmRenderer.triggerEmote(preset)
         }

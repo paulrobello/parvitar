@@ -1,115 +1,126 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2025 Paul Robello
 
+import AppKit
+import CoreImage
 import CoreVideo
-import Foundation
 import Metal
 import os
-import SceneKit
+import RealityKit
 
-/// Renders a SceneKit scene offscreen to CVPixelBuffer using Metal.
-///
-/// Used by VRMAvatarRenderer to capture rendered avatar frames for the virtual camera pipeline.
 @MainActor
 final class OffscreenRenderer {
-    private let logger = Logger(
-        subsystem: ParvitarConstants.logSubsystem,
-        category: "OffscreenRenderer"
-    )
+    let width: Int32
+    let height: Int32
 
-    private let device: MTLDevice
-    private let renderer: SCNRenderer
-    private let width: Int
-    private let height: Int
-    private var bufferPool: CVPixelBufferPool?
-
-    /// The SceneKit scene to render.
-    var scene: SCNScene? {
-        get { renderer.scene }
-        set { renderer.scene = newValue }
-    }
-
-    /// The camera point of view.
-    var pointOfView: SCNNode? {
-        get { renderer.pointOfView }
-        set { renderer.pointOfView = newValue }
-    }
+    private let logger = Logger(subsystem: ParvitarConstants.logSubsystem, category: "OffscreenRenderer")
+    private let renderer: RealityRenderer
+    private let texture: MTLTexture
+    private let output: RealityRenderer.CameraOutput
+    private let pool: CVPixelBufferPool
+    private let backgroundQueue: MTLCommandQueue
+    private let imageContext: CIContext
+    private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    private var backgroundImage: CIImage?
+    private var pending: DispatchSemaphore?
 
     init(
         width: Int32 = ParvitarConstants.defaultWidth,
-        height: Int32 = ParvitarConstants.defaultHeight
+        height: Int32 = ParvitarConstants.defaultHeight,
+        content: Entity,
+        camera: Entity
     ) throws {
-        guard let device = MTLCreateSystemDefaultDevice() else {
+        self.width = width
+        self.height = height
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             throw OffscreenRendererError.noMetalDevice
         }
-        self.device = device
-        self.width = Int(width)
-        self.height = Int(height)
-
-        renderer = SCNRenderer(device: device, options: nil)
-        renderer.autoenablesDefaultLighting = true
-
-        bufferPool = PixelBufferHelpers.createPool(width: width, height: height)
-        guard bufferPool != nil else {
-            throw OffscreenRendererError.bufferPoolCreationFailed
-        }
-
-        logger.info("OffscreenRenderer initialized: \(width)x\(height)")
-    }
-
-    /// Renders the current scene state to a CVPixelBuffer.
-    func render(atTime time: TimeInterval = CACurrentMediaTime()) -> CVPixelBuffer? {
-        guard let pool = bufferPool else { return nil }
-        guard let pixelBuffer = PixelBufferHelpers.createPixelBuffer(from: pool) else { return nil }
-
-        // Use snapshot to get the rendered image
-        let image = renderer.snapshot(
-            atTime: time,
-            with: CGSize(width: width, height: height),
-            antialiasingMode: .multisampling4X
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm, width: Int(width), height: Int(height), mipmapped: false
         )
-
-        // Convert NSImage/CGImage to CVPixelBuffer
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            return nil
+        descriptor.storageMode = .shared
+        descriptor.usage = [.renderTarget, .shaderRead, .shaderWrite]
+        guard let texture = device.makeTexture(descriptor: descriptor),
+              let pool = PixelBufferHelpers.createPool(width: width, height: height)
+        else {
+            throw OffscreenRendererError.noFrameStorage
         }
-
-        CVPixelBufferLockBaseAddress(pixelBuffer, [])
-        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
-
-        guard let context = CGContext(
-            data: CVPixelBufferGetBaseAddress(pixelBuffer),
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer),
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
-                | CGBitmapInfo.byteOrder32Little.rawValue
-        ) else {
-            return nil
-        }
-
-        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return pixelBuffer
+        self.texture = texture
+        self.pool = pool
+        backgroundQueue = queue
+        imageContext = CIContext(mtlDevice: device)
+        output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: texture))
+        renderer = try RealityRenderer()
+        renderer.entities.append(content)
+        renderer.entities.append(camera)
+        renderer.activeCamera = camera
+        renderer.cameraSettings.isToneMappingEnabled = false
     }
 
-    func cleanup() {
-        bufferPool = nil
-        renderer.scene = nil
+    func setBackground(color: NSColor, image: CGImage?) {
+        backgroundImage = image.map { image in
+            let source = CIImage(cgImage: image)
+            return source.transformed(by: CGAffineTransform(
+                scaleX: CGFloat(width) / source.extent.width,
+                y: CGFloat(height) / source.extent.height
+            ))
+        }
+        let srgb = color.usingColorSpace(.sRGB) ?? .black
+        // RealityRenderer converts clear colors to linear P3, but the output bytes are consumed as sRGB.
+        let linearP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!
+        let cgColor = CGColor(colorSpace: linearP3, components: [
+            srgb.redComponent, srgb.greenComponent, srgb.blueComponent, srgb.alphaComponent
+        ]) ?? srgb.cgColor
+        renderer.cameraSettings.colorBackground = image == nil ? .color(cgColor) : .outputTexture()
+    }
+
+    func render(deltaTime: TimeInterval) -> CVPixelBuffer? {
+        if let pending {
+            // A timed-out render can still own the texture. Do not reuse it until it finishes.
+            guard pending.wait(timeout: .now()) == .success else { return nil }
+            self.pending = nil
+        }
+        guard let pixelBuffer = PixelBufferHelpers.createPixelBuffer(from: pool) else { return nil }
+        if let backgroundImage {
+            guard let command = backgroundQueue.makeCommandBuffer() else { return nil }
+            imageContext.render(backgroundImage, to: texture, commandBuffer: command,
+                                bounds: backgroundImage.extent, colorSpace: colorSpace)
+            command.commit()
+            command.waitUntilCompleted()
+            guard command.status == .completed else { return nil }
+        }
+
+        let finished = DispatchSemaphore(value: 0)
+        do {
+            try renderer.updateAndRender(deltaTime: deltaTime, cameraOutput: output,
+                                         onComplete: { _ in finished.signal() })
+        } catch {
+            logger.error("RealityKit frame failed: \(error.localizedDescription)")
+            return nil
+        }
+        guard finished.wait(timeout: .now() + .milliseconds(100)) == .success else {
+            pending = finished
+            logger.warning("RealityKit frame did not finish before readback deadline")
+            return nil
+        }
+
+        guard CVPixelBufferLockBaseAddress(pixelBuffer, []) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+        guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
+        texture.getBytes(base, bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer),
+                         from: MTLRegionMake2D(0, 0, Int(width), Int(height)), mipmapLevel: 0)
+        return pixelBuffer
     }
 }
 
-enum OffscreenRendererError: Error, LocalizedError {
+private enum OffscreenRendererError: LocalizedError {
     case noMetalDevice
-    case bufferPoolCreationFailed
+    case noFrameStorage
 
     var errorDescription: String? {
         switch self {
-        case .noMetalDevice:
-            "No Metal-compatible GPU found"
-        case .bufferPoolCreationFailed:
-            "Failed to create CVPixelBufferPool"
+        case .noMetalDevice: "No Metal-compatible GPU or command queue found"
+        case .noFrameStorage: "Failed to allocate RealityKit frame storage"
         }
     }
 }

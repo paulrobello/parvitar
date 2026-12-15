@@ -1,3 +1,5 @@
+SHELL := /bin/bash
+
 # Parvitar - macOS Virtual Camera Avatar Application
 # Makefile with standard targets
 
@@ -19,19 +21,19 @@ generate:
 
 # Build the project
 build: generate
-	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration $(CONFIGURATION) \
+	set -o pipefail; xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration $(CONFIGURATION) \
 		-derivedDataPath $(BUILD_DIR) build \
 		-allowProvisioningUpdates 2>&1 | tail -20
 
 # Build release
 build-release: generate
-	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Release \
+	set -o pipefail; xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Release \
 		-derivedDataPath $(BUILD_DIR) build \
 		-allowProvisioningUpdates 2>&1 | tail -20
 
 # Run tests
 test: generate
-	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration $(CONFIGURATION) \
+	set -o pipefail; xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration $(CONFIGURATION) \
 		-derivedDataPath $(BUILD_DIR) test \
 		-allowProvisioningUpdates 2>&1 | tail -30
 
