@@ -166,21 +166,19 @@ enum PixelBufferHelpers {
             .init(red: 0, green: 0, blue: 255) // Blue
         ]
 
-        let barWidth = width / colors.count
-        let scrollOffset = Int(frameNumber) % width
-
-        for y in 0 ..< height {
-            for x in 0 ..< width {
-                let adjustedX = (x + scrollOffset) % width
-                let barIndex = min(adjustedX / barWidth, colors.count - 1)
-                let color = colors[barIndex]
-
-                let offset = y * bytesPerRow + x * 4
-                ptr[offset + 0] = color.blue // B
-                ptr[offset + 1] = color.green // G
-                ptr[offset + 2] = color.red // R
-                ptr[offset + 3] = 255 // A
-            }
+        let barWidth = max(1, width / colors.count)
+        let scrollOffset = Int(frameNumber % UInt64(width))
+        for x in 0 ..< width {
+            let adjustedX = (x + scrollOffset) % width
+            let color = colors[min(adjustedX / barWidth, colors.count - 1)]
+            let offset = x * 4
+            ptr[offset] = color.blue
+            ptr[offset + 1] = color.green
+            ptr[offset + 2] = color.red
+            ptr[offset + 3] = 255
+        }
+        for y in 1 ..< height {
+            baseAddress.advanced(by: y * bytesPerRow).copyMemory(from: baseAddress, byteCount: width * 4)
         }
     }
 }

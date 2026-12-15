@@ -37,18 +37,20 @@ extension PipelineManager {
         logger.info("Starting pipeline — mockTracker=\(appState.useMockTracker), mockRenderer=\(appState.useMockRenderer)")
         resetTrackingStabilizationState()
 
+        let session = UUID()
+        sessionID = session
+
         // Set up tracker (apply tuning values)
         if appState.useMockTracker {
             let mock = MockTracker()
             mock.onTrackingUpdate = { [weak self, weak appState] data in
                 Task { @MainActor in
-                    guard let self, let appState else { return }
+                    guard let self, let appState, self.sessionID == session else { return }
                     var processedData = self.applyTrackingStabilization(to: data, appState: appState)
                     self.applyGlobalBlinks(to: &processedData, appState: appState)
 
                     appState.latestBlendshapes = processedData
                     appState.isFaceDetected = processedData.isFaceDetected
-                    self.renderer?.updateBlendshapes(processedData)
                 }
             }
             try? mock.start()
@@ -87,19 +89,7 @@ extension PipelineManager {
             let modelURL = appState.avatarModelURL
                 ?? Bundle.main.url(forResource: "default_avatar", withExtension: "vrm")
             if let modelURL {
-                isModelLoading = true
-                modelLoadError = nil
-                Task {
-                    do {
-                        try await vrmRenderer.loadModel(from: modelURL)
-                        self.isModelLoading = false
-                        logger.info("VRM model loaded: \(modelURL.lastPathComponent)")
-                    } catch {
-                        self.isModelLoading = false
-                        self.modelLoadError = error.localizedDescription
-                        logger.error("Failed to load VRM model: \(error.localizedDescription)")
-                    }
-                }
+                beginLoading(from: modelURL)
             } else {
                 modelLoadError = "No avatar model found"
                 logger.warning("No avatar model found — VRM renderer will not produce frames until a model is loaded")
@@ -129,19 +119,7 @@ extension PipelineManager {
             // Use user-selected sprite directory, bundled default, or repo fallback
             let spriteURL = appState.spriteDirectoryURL
                 ?? Self.findDefaultSpriteDirectory()
-            isModelLoading = true
-            modelLoadError = nil
-            Task {
-                do {
-                    try await pixelRenderer.loadModel(from: spriteURL)
-                    self.isModelLoading = false
-                    logger.info("Pixel sprites loaded from: \(spriteURL.path)")
-                } catch {
-                    self.isModelLoading = false
-                    self.modelLoadError = error.localizedDescription
-                    logger.error("Failed to load pixel sprites: \(error.localizedDescription)")
-                }
-            }
+            beginLoading(from: spriteURL)
 
         case .procedural:
             let proceduralRenderer = ProceduralAvatarRenderer()
@@ -165,7 +143,7 @@ extension PipelineManager {
             }
 
             Task { @MainActor in
-                guard self.isRunning else { return }
+                guard self.sessionID == session else { return }
                 self.latestCameraFrame = pixelBuffer
 
                 if var data = trackedData {
@@ -173,7 +151,6 @@ extension PipelineManager {
                     self.applyGlobalBlinks(to: &data, appState: appState)
                     appState.latestBlendshapes = data
                     appState.isFaceDetected = data.isFaceDetected
-                    self.renderer?.updateBlendshapes(data)
                 }
             }
         }
@@ -212,21 +189,38 @@ extension PipelineManager {
         logger.info("Pipeline started — renderer=\(rendererName), tracker=\(trackerName)")
     }
 
-    /// Loads or reloads an avatar model/sprites into the active renderer.
-    func loadAvatarModel(from url: URL) async throws {
-        guard let renderer else {
-            logger.warning("Cannot load model — no active renderer")
-            return
+    private func beginLoading(from url: URL) {
+        let generation = prepareLoad()
+        Task {
+            do {
+                try await loadAvatarModel(from: url, generation: generation)
+            } catch {
+                logger.error("Avatar load failed: \(error.localizedDescription)")
+            }
         }
+    }
+
+    private func prepareLoad() -> UInt64 {
+        loadGeneration &+= 1
         modelLoadError = nil
         isModelLoading = true
+        return loadGeneration
+    }
+
+    func loadAvatarModel(from url: URL) async throws {
+        guard renderer != nil else { return }
+        try await loadAvatarModel(from: url, generation: prepareLoad())
+    }
+
+    private func loadAvatarModel(from url: URL, generation: UInt64) async throws {
+        guard generation == loadGeneration, let renderer else { return }
+        defer {
+            if generation == loadGeneration { isModelLoading = false }
+        }
         do {
             try await renderer.loadModel(from: url)
-            isModelLoading = false
-            modelLoadError = nil
-            logger.info("Model reloaded: \(url.lastPathComponent)")
         } catch {
-            isModelLoading = false
+            guard generation == loadGeneration else { return }
             modelLoadError = error.localizedDescription
             throw error
         }
@@ -237,6 +231,10 @@ extension PipelineManager {
         guard isRunning else { return }
         logger.info("Stopping pipeline...")
 
+        sessionID = nil
+        loadGeneration &+= 1
+        isModelLoading = false
+        modelLoadError = nil
         renderTimer?.invalidate()
         renderTimer = nil
         tracker?.stop()
@@ -275,7 +273,7 @@ extension PipelineManager {
         renderTimer = timer
     }
 
-    private func renderFrame(appState: AppState) {
+    func renderFrame(appState: AppState) {
         guard isRunning else { return }
 
         // Re-apply blinks every frame to ensure artificial/symmetric blink
@@ -291,14 +289,13 @@ extension PipelineManager {
             return
         }
 
-        let previewBuffer: CVPixelBuffer = if appState.useRealCameraPassthrough {
-            latestCameraFrame ?? virtualOutputBuffer
+        if appState.useRealCameraPassthrough, let latestCameraFrame {
+            updatePreviewImage(from: latestCameraFrame)
+        } else if isModelLoading || modelLoadError != nil {
+            if previewImage != nil { previewImage = nil }
         } else {
-            virtualOutputBuffer
+            updatePreviewImage(from: virtualOutputBuffer)
         }
-
-        // Update local preview image (may be passthrough when enabled).
-        updatePreviewImage(from: previewBuffer)
 
         // Send avatar/fallback only to virtual camera sink.
         sinkStreamManager.sendFrame(virtualOutputBuffer)

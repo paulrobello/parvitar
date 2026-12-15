@@ -24,12 +24,19 @@ struct PreviewView: View {
 
     var body: some View {
         ZStack {
-            Color.black
+            if pipeline.previewImage == nil {
+                LinearGradient(
+                    colors: [Color(red: 0.12, green: 0.17, blue: 0.22), Color(red: 0.055, green: 0.075, blue: 0.11)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            } else {
+                Color.black
+            }
 
             if let image = pipeline.previewImage {
                 Image(nsImage: image)
                     .resizable()
-                    .aspectRatio(contentMode: .fit)
+                    .scaledToFit()
                     .allowsHitTesting(false)
             } else if pipeline.isRunning {
                 runningPlaceholder
@@ -42,7 +49,7 @@ struct PreviewView: View {
                     .allowsHitTesting(false)
             }
 
-            if appState.showHandTrackingOverlay {
+            if appState.showHandTrackingOverlay, pipeline.previewImage != nil {
                 HandTrackingDebugOverlay(
                     data: appState.latestBlendshapes,
                     referenceImageSize: pipeline.previewImage?.size
@@ -77,10 +84,12 @@ struct PreviewView: View {
                 }
             )
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .environment(\.colorScheme, .dark)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(.white.opacity(0.14), lineWidth: 1)
+                .allowsHitTesting(false)
         )
         .padding()
         .help("Drag to orbit/adjust height. Scroll to zoom. Double-click to reset.")
@@ -88,48 +97,40 @@ struct PreviewView: View {
 
     // MARK: - Placeholder Views
 
-    private var runningPlaceholder: some View {
-        VStack(spacing: 12) {
-            if pipeline.isModelLoading {
-                ProgressView()
-                    .scaleEffect(1.5)
-                Text("Loading Avatar Model...")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-            } else if let error = pipeline.modelLoadError {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 48))
-                    .foregroundStyle(.orange)
-                Text("Model Load Failed")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal)
-            } else {
-                ProgressView()
-                    .scaleEffect(1.5)
-                Text("Waiting for frames...")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-            }
+    @ViewBuilder private var runningPlaceholder: some View {
+        if let error = pipeline.modelLoadError {
+            previewMessage(icon: "exclamationmark.triangle.fill", tint: .orange,
+                           title: "Avatar couldn’t load", detail: error)
+        } else {
+            ProgressView(pipeline.isModelLoading ? "Loading avatar…" : "Waiting for frames…")
+                .controlSize(.large)
+                .tint(.cyan)
         }
     }
 
     private var stoppedPlaceholder: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "person.crop.circle.badge.questionmark")
-                .font(.system(size: 48))
-                .foregroundStyle(.secondary)
-            Text("No Preview Available")
-                .font(.title3)
-                .foregroundStyle(.secondary)
-            Text("Start the pipeline to see the avatar preview")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+        previewMessage(icon: "person.crop.rectangle", tint: .cyan,
+                       title: "Preview paused", detail: "Choose Start to see your avatar here.")
+    }
+
+    private func previewMessage(icon: String, tint: Color, title: String, detail: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 38, weight: .medium))
+                .foregroundStyle(tint)
+                .padding(.bottom, 8)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.white)
+            Text(detail)
+                .font(.body)
+                .foregroundStyle(.white.opacity(0.8))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
         }
+        .padding()
+        .accessibilityElement(children: .combine)
     }
 }
 

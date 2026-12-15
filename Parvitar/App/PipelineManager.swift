@@ -28,10 +28,11 @@ final class PipelineManager {
     /// Whether the camera is currently capturing (mirrors CameraManager for SwiftUI observation).
     var isCameraCapturing = false
 
-    /// Error message from model loading at startup, visible to the user.
+    @ObservationIgnored var sessionID: UUID?
+    @ObservationIgnored var loadGeneration: UInt64 = 0
     var modelLoadError: String?
 
-    /// Whether the VRM model is currently loading.
+    /// Whether the avatar is currently loading.
     var isModelLoading = false
 
     // MARK: - Components
