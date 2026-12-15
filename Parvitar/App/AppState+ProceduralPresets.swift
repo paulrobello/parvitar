@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2025 Paul Robello
+
 import AppKit
 import Foundation
 
@@ -111,8 +114,7 @@ extension AppState {
     @discardableResult
     func renameProceduralAvatarPreset(id: UUID, to rawName: String) -> ProceduralAvatarPreset? {
         let trimmedName = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else { return nil }
-        guard let index = proceduralAvatarPresets.firstIndex(where: { $0.id == id }) else { return nil }
+        guard !trimmedName.isEmpty, let index = proceduralAvatarPresets.firstIndex(where: { $0.id == id }) else { return nil }
 
         let hasConflict = proceduralAvatarPresets.contains {
             $0.id != id && $0.name.localizedCaseInsensitiveCompare(trimmedName) == .orderedSame

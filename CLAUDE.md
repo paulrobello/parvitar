@@ -27,7 +27,7 @@ make extension-reset         # Global reset of macOS extension state (use when s
 make validate-extension-layout  # Verify extension is in both legacy and macOS 26+ paths
 ```
 
-**Critical:** The Xcode project (`*.xcodeproj`) is generated from `project.yml` by XcodeGen and is gitignored. Always use `make build` (which runs `xcodegen generate` first) rather than building stale project files. After editing `project.yml`, run `make generate`.
+**Critical:** The Xcode project (`*.xcodeproj`) is generated from `project.yml` by XcodeGen and is gitignored. Always use `make build` (which runs `xcodegen generate` first) rather than building stale project files. After editing `project.yml`, run `make generate`. `xcodegen generate` prints `Unknown key "resources" in targets.Parvitar will be ignored` — expected; that key is dead, resources under `Parvitar/` are compiled via the `sources:` entry.
 
 ## Running & Testing the Extension
 
@@ -64,19 +64,21 @@ Camera → CameraManager → VisionTracker → BlendshapeData (52 ARKit coeffici
 - `PipelineManager+ProceduralSync.swift` — syncing procedural avatar settings
 - `PipelineManager+Audio.swift` — microphone level tracking for mouth animation
 
-**Two targets, two processes:**
-- **Parvitar** — main app (camera, tracking, rendering, UI)
-- **ParvitarExtension** — CMIO camera extension (receives frames via sink stream, outputs via source stream)
-- IPC: `DistributedNotificationCenter` with app group `QMLVG482FY.dev.probello.Parvitar.Extension`
+`renderFrame(appState:)` is internal (not private) so tests can drive it (`Tests/ParvitarTests/PipelinePreviewTests.swift`). Model loads are generation-guarded (`loadGeneration`) so a superseded load cannot overwrite status, and stale camera callbacks are rejected via `sessionID`.
 
-**Shared/** contains code shared between both targets (constants, notification names, pixel buffer helpers).
+**Two targets, two processes:**
+- **Parvitar** — main app (camera, tracking, rendering, UI); app-side CMIO plumbing (`ExtensionInstaller`, `ExtensionBridge`, `SinkStreamManager`) in `Parvitar/VirtualCamera/`
+- **ParvitarExtension** — CMIO camera extension (receives frames via sink stream, outputs via source stream)
+- IPC: Darwin notifications (payload-less signals, `ParvitarNotification` in `Shared/NotificationNames.swift`) plus app group `QMLVG482FY.dev.probello.Parvitar.Extension` (UserDefaults suite for data)
+
+**Shared/** contains code shared between both targets (constants, notification names, pixel buffer helpers, virtual camera output/telemetry/fallback settings).
 
 ### Key Protocols
 - `FaceTrackingEngine` — implemented by `VisionTracker` (production) and `MockTracker` (testing)
 - `AvatarRenderer` — implemented by `VRMAvatarRenderer` (3D), `PixelAvatarRenderer` (2D sprites), `ProceduralAvatarRenderer` (Core Graphics), `MockRenderer` (test pattern)
 
 ### File Extension Pattern
-Large classes are split into `+Category` extension files. `VisionTracker` is split into: `+Blendshapes`, `+Calibration`, `+Capture`, `+Gestures`, `+Pose`, `+Smoothing`. `AppState` into: `+Calibration`, `+Persistence`, `+ProceduralPresets`.
+Large classes are split into `+Category` extension files (also `PipelineManager`, `ProceduralAvatarRenderer`, `MainWindow`). `VisionTracker` is split into: `+Blendshapes`, `+Calibration`, `+Capture`, `+Gestures`, `+Pose`, `+Smoothing`. `AppState` into: `+Calibration`, `+Persistence`, `+ProceduralPresets`. `ProceduralAvatarRenderer` into: `+Accessories`, `+Drawing`, `+Hair`, `+HandCalibration`, `+Hands`, `+SketchStyle`.
 
 ### State Management
 - `AppState` (`@Observable`) — app-wide settings persisted to UserDefaults
@@ -93,13 +95,13 @@ Large classes are split into `+Category` extension files. `VisionTracker` is spl
 
 ## SwiftUI macOS Gotchas
 
-- **Buttons inside `List` rows:** Must add `.buttonStyle(.borderless)` or the List row consumes clicks
-- **Sliders with `@Observable`:** Drag breaks because value changes trigger re-render. Use a wrapper component with `@State` local value, sync to model on `onEditingChanged` (see `TuningSlider` in MainWindow.swift)
-- **`.fileImporter` inside `List`:** Doesn't show the open panel. Use `NSOpenPanel` directly
+- **Buttons inside `List` rows:** Must add an explicit button style (e.g. `.bordered`, as `AvatarPickerView` does) or the List row consumes clicks
+- **Sliders with `@Observable`:** Drag breaks because value changes trigger re-render. Use a wrapper component with `@State` local value, sync to model on `onEditingChanged` (see `Parvitar/UI/TuningSlider.swift`)
+- **`.fileImporter` inside `List`:** Doesn't show the open panel. Use `NSOpenPanel` directly (as `AvatarPickerView`, `BackgroundPickerView`, `MainWindow+PresetActions` do)
 
 ## Pixel Renderer
 
-Uses full-image sprite swap (no compositing) to avoid AI sprite seam artifacts. 14 sprite variants in priority order: head tilt > surprised > angry > blink+talk > eye gaze > mouth > base. Sprites located in `Resources/DefaultSprites/`.
+Uses full-image sprite swap (no compositing) to avoid AI sprite seam artifacts. One base sprite plus 12 variants (13 PNGs in `Parvitar/Resources/DefaultSprites/`). Selection is gesture overrides first, then priority order: blink+talk > eyes closed > head tilt > surprised/angry > mouth open > eye half/gaze > mouth smile/sad > base.
 
 ## Procedural Renderer
 
@@ -107,7 +109,7 @@ Core Graphics avatar: draws a face + optional hands using `CGContext`. Appearanc
 
 ## Hand Tracking & IK
 
-`VisionTracker+Gestures.swift` uses Vision `VNDetectHumanHandPoseRequest` to get 21 joint positions per hand. `HandGestureRecognizer` classifies poses (thumbs-up, peace, etc.). `VRMHandIKMath` converts normalized wrist coords to 3D targets and solves two-bone arm IK (shoulder → elbow → wrist) for VRM models.
+`VisionTracker+Capture.swift` configures Vision `VNDetectHumanHandPoseRequest` (21 joints per hand). `HandGestureRecognizer.swift` classifies poses (thumbsUp, thumbsDown, peace, heart, point, openPalm). `VRMHandIKMath` converts normalized wrist coords to 3D targets and solves two-bone arm IK (shoulder → elbow → wrist) for VRM models.
 
 ## Code Signing
 
@@ -119,7 +121,7 @@ Core Graphics avatar: draws a face + optional hands using `CGContext`. Appearanc
 ## Conventions
 
 - `@MainActor` on all UI and renderer classes
-- `@Observable` / `@Bindable` (not legacy `@ObservableObject` / `@ObservedObject`)
+- `@Observable` / `@Bindable` for app state (`AppState`, `PipelineManager`); legacy `ObservableObject` survives only on CMIO plumbing (`CameraManager`, `ExtensionBridge`, `SinkStreamManager`)
 - `os.Logger` with subsystem `dev.probello.parvitar`
 - Security-scoped bookmarks for sandbox file access (avatar model, sprite directory, background image)
 - SPDX license headers: `// SPDX-License-Identifier: MIT`

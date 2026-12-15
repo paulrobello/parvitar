@@ -6,7 +6,7 @@ import Foundation
 
 /// Protocol for avatar renderers that produce video frames driven by blendshape data.
 ///
-/// Implementations include VRM (3D), Live2D (future), and simple 2D sprites (future).
+/// Implementations include VRM (3D), pixel sprites (2D), a procedural Core Graphics avatar, and a mock test pattern.
 @MainActor
 protocol AvatarRenderer: AnyObject {
     /// Human-readable name of the renderer.
