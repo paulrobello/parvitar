@@ -1,14 +1,26 @@
 # Parvitar
 
-Parvitar is a macOS virtual camera app that tracks your face through the webcam and renders an animated avatar, outputting the result as a system-wide camera device through a CoreMediaIO (CMIO) camera extension. Video apps such as Zoom or Teams see "Parvitar Camera" and receive the avatar stream.
+[![CI](https://github.com/paulrobello/parvitar/actions/workflows/ci.yml/badge.svg)](https://github.com/paulrobello/parvitar/actions/workflows/ci.yml)
+![Runs on MacOS](https://img.shields.io/badge/runs%20on-MacOS%2015%2B-blue)
+![Arch AppleSilicon](https://img.shields.io/badge/arch-AppleSilicon-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+Parvitar is a macOS virtual camera app that tracks your face through the webcam and renders an animated avatar (3D VRM, 2D pixel sprites, or procedural Core Graphics), outputting the result as a system-wide camera device through a CoreMediaIO camera extension. Video apps such as Zoom or Teams see "Parvitar Camera" and receive the avatar stream.
+
+[!["Buy Me A Coffee"](https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png)](https://buymeacoffee.com/probello3)
+
+| VRM 3D | Pixel 2D | Procedural |
+| --- | --- | --- |
+| ![VRM 3D avatar rendered with RealityKit](docs/screenshots/vrm-3d.png) | ![Pixel 2D avatar from full-image sprite swap](docs/screenshots/pixel-2d.png) | ![Procedural Core Graphics avatar with hand tracking](docs/screenshots/procedural.png) |
 
 ## Table of Contents
 
 - [Overview](#overview)
 - [Features](#features)
-- [Screenshots](#screenshots)
-- [Requirements](#requirements)
-- [Getting Started](#getting-started)
+- [Installation](#installation)
+  - [Prebuilt release (signed and notarized)](#prebuilt-release-signed-and-notarized)
+  - [Build from source](#build-from-source)
+  - [Approving the camera extension](#approving-the-camera-extension)
 - [Architecture](#architecture)
 - [Output Formats](#output-formats)
 - [Development](#development)
@@ -18,7 +30,7 @@ Parvitar is a macOS virtual camera app that tracks your face through the webcam 
 
 ## Overview
 
-Parvitar captures webcam video, derives facial expressions with the Vision framework, and renders an animated avatar at real time. A companion CoreMediaIO system extension exposes the rendered frames as a virtual camera that any macOS video app can select. The main app and the extension run as separate processes; frames travel over CMIO streams and control signals over Darwin notifications.
+Parvitar captures webcam video, derives facial expressions with the Vision framework, and renders an animated avatar in real time. A companion CoreMediaIO system extension exposes the rendered frames as a virtual camera that any macOS video app can select. The main app and the extension run as separate processes; frames travel over CMIO streams and control signals over Darwin notifications.
 
 The project targets macOS 15.0+, is built with Swift 6.0 and SwiftUI, and uses XcodeGen to generate the Xcode project from `project.yml`.
 
@@ -26,7 +38,7 @@ The project targets macOS 15.0+, is built with Swift 6.0 and SwiftUI, and uses X
 
 - **Face tracking:** 52 ARKit-compatible blendshape coefficients derived from Vision face landmarks, with smoothing and calibration.
 - **Three avatar styles plus a test pattern:**
-  - **VRM 3D:** VRM 0.x and 1.0 models rendered with RealityKit, with mirror mode (enabled by default) and two-bone arm IK for hand poses.
+  - **VRM 3D:** VRM 0.x and 1.0 models rendered with RealityKit, with mirror mode (enabled by default) and two-bone arm IK for hand poses. A bundled default avatar works out of the box; add your own VRM (free models at [VRoid Hub](https://hub.vroid.com)) from the Avatar section.
   - **Pixel 2D:** full-image sprite swap from variant sprites (eyes, mouth, expressions, head tilt) with no compositing, avoiding sprite seam artifacts.
   - **Procedural:** a Core Graphics avatar with configurable style, hair, accessories, and optional drawn hands.
   - **Test Pattern:** an animated debug pattern for pipeline verification.
@@ -36,45 +48,51 @@ The project targets macOS 15.0+, is built with Swift 6.0 and SwiftUI, and uses X
 - **Virtual camera output:** selectable output profiles and extension-side fallback (color bars or a chosen image) when avatar frames are unavailable.
 - **Status-aware preview:** the preview keeps loading, error, and paused states visible while the pipeline continues emitting fallback frames to the virtual camera.
 
-## Screenshots
+## Installation
 
-The three avatar styles with live face tracking, shown in the main window. Each frame is emitted to the virtual camera and to the preview; the status bar reports FPS, tracking state, hand gestures, and whether a video app is receiving output.
+New to Parvitar? Install the prebuilt release — it is signed with a Developer ID certificate and notarized, so Gatekeeper accepts it without warnings.
 
-| VRM 3D | Pixel 2D | Procedural |
-| --- | --- | --- |
-| ![VRM 3D avatar rendered with RealityKit](docs/screenshots/vrm-3d.png) | ![Pixel 2D avatar from full-image sprite swap](docs/screenshots/pixel-2d.png) | ![Procedural Core Graphics avatar with hand tracking](docs/screenshots/procedural.png) |
+### Prebuilt release (signed and notarized)
 
-## Requirements
+1. Open the [latest release](https://github.com/paulrobello/parvitar/releases/latest) and download `parvitar-macos.zip`.
+2. Unzip it and drag **Parvitar.app** into `/Applications`.
+3. Launch Parvitar, click **Install Extension**, and follow [Approving the camera extension](#approving-the-camera-extension).
+4. Start the pipeline. Select "Parvitar Camera" in Zoom, Teams, or any other video app.
+
+### Build from source
+
+Prerequisites (build-time only):
 
 - A Mac running macOS 15.0 or later
 - Xcode
 - XcodeGen (`brew install xcodegen`)
-- SwiftLint and SwiftFormat for the `lint` and `fmt` targets (`brew install swiftlint swiftformat`)
-- An Apple Developer team for code signing (the project uses team `QMLVG482FY` with automatic signing and hardened runtime enabled)
+- SwiftLint and SwiftFormat for the lint and fmt targets (`brew install swiftlint swiftformat`)
+- An Apple Developer team for code signing: edit `project.yml` and set `DEVELOPMENT_TEAM` to your team ID
 
-## Getting Started
+Then:
+
+```bash
+git clone https://github.com/paulrobello/parvitar.git
+cd parvitar
+make install
+```
+
+`make install` generates the project from `project.yml`, builds, and copies the app to `/Applications`. To rebuild and relaunch in one step, use `make run`.
+
+### Approving the camera extension
 
 The app must run from `/Applications` for the camera extension to install. The system extension daemon (`sysextd`) rejects apps outside `/Applications` unless they carry a Developer ID certificate, so running a development build from Xcode's DerivedData path fails with a misleading "Code 4: Extension not found" error whose real cause is this location policy.
 
-1. **Clone and install the app.** This generates the Xcode project from `project.yml`, builds, and copies the app to `/Applications`.
-
-   ```bash
-   make install
-   ```
-
-2. **Launch Parvitar and click Install Extension.** If user approval is required, the app shows an awaiting-approval state and waits; it does not time out.
-
-3. **Approve the extension in System Settings** under General > Login Items & Extensions > Camera Extensions.
-
-4. **Verify the extension is registered.**
+1. **Launch Parvitar and click Install Extension.** If user approval is required, the app shows an awaiting-approval state and waits; it does not time out.
+2. **Approve the extension in System Settings** under General > Login Items & Extensions > Camera Extensions.
+3. **Verify the extension is registered.**
 
    ```bash
    make extension-status
    ```
 
    You can also run `make validate-extension-layout` after a build to confirm the extension bundle is embedded in both the legacy `Contents/Library/SystemExtensions/` path and the macOS 26+ `Contents/Extensions/` path.
-
-5. **Select "Parvitar Camera" in a video app** and start the pipeline in Parvitar. The preview shows your avatar; the video app receives the rendered frames.
+4. **Select "Parvitar Camera" in a video app** and start the pipeline in Parvitar. The preview shows your avatar; the video app receives the rendered frames.
 
 ## Architecture
 
@@ -169,7 +187,7 @@ The Xcode project (`Parvitar.xcodeproj`) is generated from `project.yml` by Xcod
 | `make lint` | Run SwiftLint against `.swiftlint.yml` |
 | `make fmt` | Run SwiftFormat against `.swiftformat` |
 | `make checkall` | Full local gate: fmt, lint, build, extension layout validation, tests |
-| `make install` | Build and copy the app to `/Applications` |
+| `make install` | Build and copy the app to /Applications |
 | `make run` | Install, relaunch from `/Applications` |
 | `make extension-status` | Show registered Parvitar system extensions |
 | `make extension-uninstall` | Deactivate the system extension |
@@ -199,6 +217,10 @@ Check System Settings > General > Login Items & Extensions > Camera Extensions a
 
 macOS 26+ expects the extension in `Contents/Extensions/` while the legacy path is `Contents/Library/SystemExtensions/`. If only one path exists, `sysextd` can silently fail. Rebuild and run `make validate-extension-layout`.
 
+### No avatar model loaded
+
+If the VRM file selected in the Avatar section is missing or unreadable, the preview shows the reason and the virtual camera keeps sending fallback frames; it does not crash. Add a VRM in the Avatar section via **Choose VRM File…** — free models at [VRoid Hub](https://hub.vroid.com) — or click **Use Default** for the bundled avatar.
+
 ## Related Documentation
 
 - `docs/DOCUMENTATION_STYLE_GUIDE.md` — style guide for contributing documentation
@@ -207,4 +229,4 @@ macOS 26+ expects the extension in `Contents/Extensions/` while the legacy path 
 
 ## License
 
-Source files are released under the MIT license (see the SPDX headers in each file). Copyright (c) 2025 Paul Robello.
+Released under the MIT license — see [LICENSE](LICENSE). Copyright (c) 2026 Paul Robello.
