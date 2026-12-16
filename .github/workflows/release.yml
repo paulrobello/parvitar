@@ -151,7 +151,7 @@ jobs:
       - name: Unpack
         run: |
           mkdir -p app
-          ditto -x -k release/parvitar-macos.zip app/
+          ditto -x -k parvitar-macos.zip app/
           ls -la app/
 
       - name: Notarize
@@ -163,7 +163,7 @@ jobs:
           PRIVATE_DIR="$(mktemp -d)"
           trap 'rm -rf "$PRIVATE_DIR"' EXIT
           printf '%s' "$APPLE_NOTARY_KEY" | base64 --decode > "$PRIVATE_DIR/key.p8"
-          xcrun notarytool submit release/parvitar-macos.zip \
+          xcrun notarytool submit parvitar-macos.zip \
             --key "$PRIVATE_DIR/key.p8" \
             --key-id "$APPLE_NOTARY_KEY_ID" \
             --issuer "$APPLE_NOTARY_ISSUER" --wait

@@ -55,7 +55,7 @@ jobs:
           set -o pipefail
           xcodebuild -project Parvitar.xcodeproj -scheme Parvitar \
             -configuration Debug -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO test 2>&1 | tail -30
+            CODE_SIGNING_ALLOWED=NO test
 
       - name: Lint
         run: |
