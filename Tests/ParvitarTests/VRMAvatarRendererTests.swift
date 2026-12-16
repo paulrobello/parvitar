@@ -11,13 +11,12 @@ import XCTest
 
 @MainActor
 final class VRMAvatarRendererTests: XCTestCase {
+    /// Excluded from CI via -skip-testing (ci.yml): hosted-CI VMs expose a
+    /// paravirtualized GPU where RealityKit's ARView render path returns a nil
+    /// frame, and env vars do not reach the test host to gate it in here. Runs
+    /// in the local full gate on real GPUs.
     func testBundledAvatarProducesBGRAFrameOverGreenScreen() async throws {
         try XCTSkipIf(MTLCreateSystemDefaultDevice() == nil, "RealityKit rendering requires Metal")
-        // Hosted-CI VMs expose a paravirtualized GPU where RealityKit's ARView
-        // render path returns a nil frame (plain offscreen rendering still
-        // works). Full-gate runs on real GPUs execute this test.
-        try XCTSkipIf(ProcessInfo.processInfo.environment["CI"] == "true",
-                      "RealityKit avatar render returns nil on hosted-CI paravirtualized GPUs")
         let url = try XCTUnwrap(Bundle(for: VRMAvatarRenderer.self).url(forResource: "default_avatar", withExtension: "vrm"))
         let renderer = VRMAvatarRenderer()
         renderer.backgroundMode = .greenScreen
