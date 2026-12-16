@@ -91,7 +91,7 @@ extension PipelineManager {
             if let modelURL {
                 beginLoading(from: modelURL)
             } else {
-                modelLoadError = "No avatar model found"
+                modelLoadError = "No avatar model found. Open the Avatar section and click Choose VRM File… (free models at hub.vroid.com), or pick another avatar style."
                 logger.warning("No avatar model found — VRM renderer will not produce frames until a model is loaded")
             }
 

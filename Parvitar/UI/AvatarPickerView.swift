@@ -37,13 +37,17 @@ struct AvatarPickerView: View {
 
     // MARK: - VRM Picker
 
+    @ViewBuilder
     private var vrmPicker: some View {
+        let isVRMFileMissing = appState.avatarModelURL.map {
+            !FileManager.default.fileExists(atPath: $0.path)
+        } ?? false
         VStack(alignment: .leading, spacing: 8) {
             if let url = appState.avatarModelURL {
                 HStack {
-                    Image(systemName: "person.crop.circle.fill")
-                        .foregroundStyle(.blue)
-                    Text(url.lastPathComponent)
+                    Image(systemName: isVRMFileMissing ? "exclamationmark.triangle.fill" : "person.crop.circle.fill")
+                        .foregroundStyle(isVRMFileMissing ? Color.orange : Color.blue)
+                    Text(isVRMFileMissing ? "VRM file missing" : url.lastPathComponent)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -54,6 +58,16 @@ struct AvatarPickerView: View {
                     Text("Default Avatar")
                         .foregroundStyle(.secondary)
                 }
+            }
+
+            if isVRMFileMissing {
+                Text("The selected VRM moved or was deleted. Click Choose VRM File… to pick it again, or click Use Default for the bundled avatar.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            } else if appState.avatarModelURL == nil {
+                Text("Using the bundled default avatar. To add your own, click Choose VRM File… — free models at hub.vroid.com.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             HStack {
