@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-lint:
+    name: Build, Test, Lint (macOS)
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          sw_vers
+          uname -m
+
+      - name: Install xcodegen, swiftlint, swiftformat
+        run: |
+          brew install xcodegen swiftlint swiftformat
+          echo "xcodegen: $(xcodegen --version)"
+          echo "swiftlint: $(swiftlint version)"
+          echo "swiftformat: $(swiftformat --version)"
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      # Native macOS build; the runner has no signing certs, so signing is
+      # disabled entirely (the Makefile has no override for this). The signed
+      # build happens in release.yml with the Developer ID certificate.
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project Parvitar.xcodeproj -scheme Parvitar \
+            -configuration Debug -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -20
+
+      - name: Validate extension layout
+        run: make validate-extension-layout
+
+      - name: Test (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project Parvitar.xcodeproj -scheme Parvitar \
+            -configuration Debug -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO test 2>&1 | tail -30
+
+      - name: Lint
+        run: |
+          swiftformat --lint .
+          swiftlint lint --config .swiftlint.yml
