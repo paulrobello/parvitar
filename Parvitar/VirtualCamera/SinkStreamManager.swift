@@ -355,18 +355,18 @@ final class SinkStreamManager: ObservableObject {
 
     private func isParvitarDevice(deviceID: CMIODeviceID) -> Bool {
         if let uid = copyDeviceStringProperty(
-            device: deviceID,
-            selector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceUID)
-        ),
-            uid.caseInsensitiveCompare(ParvitarConstants.deviceUUID.uuidString) == .orderedSame {
+               device: deviceID,
+               selector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceUID)
+           ),
+           uid.caseInsensitiveCompare(ParvitarConstants.deviceUUID.uuidString) == .orderedSame {
             return true
         }
 
         if let name = copyDeviceStringProperty(
-            device: deviceID,
-            selector: CMIOObjectPropertySelector(kCMIOObjectPropertyName)
-        ),
-            name.localizedCaseInsensitiveContains(ParvitarConstants.cameraDeviceName) {
+               device: deviceID,
+               selector: CMIOObjectPropertySelector(kCMIOObjectPropertyName)
+           ),
+           name.localizedCaseInsensitiveContains(ParvitarConstants.cameraDeviceName) {
             return true
         }
 
@@ -405,10 +405,7 @@ final class SinkStreamManager: ObservableObject {
             nil,
             &dataSize
         )
-        guard sizeStatus == noErr else {
-            return nil
-        }
-        guard dataSize > 0 else {
+        guard sizeStatus == noErr, dataSize > 0 else {
             return nil
         }
 
@@ -423,10 +420,7 @@ final class SinkStreamManager: ObservableObject {
             &dataUsed,
             &value
         )
-        guard getStatus == noErr else {
-            return nil
-        }
-        guard let value else {
+        guard getStatus == noErr, let value else {
             return nil
         }
         return value.takeUnretainedValue() as String

@@ -220,8 +220,7 @@ struct CalibrationArcadeSession {
     static func relativeWristPosition(from data: BlendshapeData) -> CGPoint? {
         guard data.isFaceDetected else { return nil }
         let bounds = data.faceBounds
-        guard bounds.z > 0.01, bounds.w > 0.01 else { return nil }
-        guard let wrist = referenceWrist(from: data) else { return nil }
+        guard bounds.z > 0.01, bounds.w > 0.01, let wrist = referenceWrist(from: data) else { return nil }
 
         let center = SIMD2<Float>(
             bounds.x + bounds.z * 0.5,

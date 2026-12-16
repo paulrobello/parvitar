@@ -223,11 +223,7 @@ final class ExtensionSinkStream: NSObject, CMIOExtensionStreamSource {
         }
 
         let executablePath = String(cString: buffer)
-        guard !executablePath.isEmpty else {
-            return false
-        }
-
-        guard let appRange = executablePath.range(of: ".app/") else {
+        guard !executablePath.isEmpty, let appRange = executablePath.range(of: ".app/") else {
             return false
         }
 

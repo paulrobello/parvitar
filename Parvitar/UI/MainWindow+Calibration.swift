@@ -5,8 +5,7 @@ import SwiftUI
 
 extension MainWindow {
     func captureHandCalibration(point: ProceduralHandCalibrationPoint, label: String) {
-        guard !isHandCalibrationInProgress else { return }
-        guard !calibrationArcadeSession.isRunning else { return }
+        guard !isHandCalibrationInProgress, !calibrationArcadeSession.isRunning else { return }
         isHandCalibrationInProgress = true
 
         Task {

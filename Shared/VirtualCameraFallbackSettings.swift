@@ -75,10 +75,7 @@ enum VirtualCameraFallbackSettings {
     }
 
     static func saveImage(from sourceURL: URL) throws -> URL {
-        guard let baseURL = appGroupContainerURL else {
-            throw FallbackError.appGroupUnavailable
-        }
-        guard let defaults = sharedDefaults else {
+        guard let baseURL = appGroupContainerURL, let defaults = sharedDefaults else {
             throw FallbackError.appGroupUnavailable
         }
 

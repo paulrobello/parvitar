@@ -2,8 +2,8 @@
 // Copyright (c) 2025 Paul Robello
 
 @testable import Parvitar
-import XCTest
 import simd
+import XCTest
 
 final class VRMHandIKMathTests: XCTestCase {
     func testSolveTwoBoneClampsFarTargetAndPreservesLengths() {

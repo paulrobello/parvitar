@@ -126,8 +126,7 @@ final class ExtensionSourceStream: NSObject, CMIOExtensionStreamSource {
     }
 
     func setStreamProperties(_ properties: CMIOExtensionStreamProperties) throws {
-        guard let requestedIndex = properties.activeFormatIndex else { return }
-        guard outputFormats.indices.contains(requestedIndex) else { return }
+        guard let requestedIndex = properties.activeFormatIndex, outputFormats.indices.contains(requestedIndex) else { return }
         let requestedProfile = outputFormats[requestedIndex].profile
         applyOutputProfile(requestedProfile, sourceLabel: "client")
         VirtualCameraOutputSettings.saveProfile(requestedProfile)

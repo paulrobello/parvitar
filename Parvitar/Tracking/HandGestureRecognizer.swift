@@ -127,8 +127,7 @@ enum HandGestureRecognizer {
         let pipPoint = hand[pip]
         let basePoint = hand[base]
 
-        guard wrist != .zero, tipPoint != .zero, pipPoint != .zero, basePoint != .zero else { return false }
-        guard hand.confidence(for: tip) >= 0.25 else { return false }
+        guard wrist != .zero, tipPoint != .zero, pipPoint != .zero, basePoint != .zero, hand.confidence(for: tip) >= 0.25 else { return false }
 
         let tipDist = simd_length(tipPoint - wrist)
         let pipDist = simd_length(pipPoint - wrist)
@@ -169,10 +168,8 @@ enum HandGestureRecognizer {
               indexTip != .zero,
               indexBase != .zero,
               middleBase != .zero,
-              thumbBase != .zero
-        else { return false }
-
-        guard hand.confidence(for: .thumbTip) >= 0.25, hand.confidence(for: .indexTip) >= 0.25 else { return false }
+              thumbBase != .zero,
+              hand.confidence(for: .thumbTip) >= 0.25, hand.confidence(for: .indexTip) >= 0.25 else { return false }
 
         // Use palm size to normalize pinch distance across near/far hands.
         let palmScale = max(

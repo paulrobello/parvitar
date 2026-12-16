@@ -332,8 +332,7 @@ final class ProceduralAvatarRenderer: AvatarRenderer {
     }
 
     func renderFrame() -> CVPixelBuffer? {
-        guard isReady, let pool = bufferPool else { return nil }
-        guard let pixelBuffer = PixelBufferHelpers.createPixelBuffer(from: pool) else { return nil }
+        guard isReady, let pool = bufferPool, let pixelBuffer = PixelBufferHelpers.createPixelBuffer(from: pool) else { return nil }
 
         let width = Int(outputSize.width)
         let height = Int(outputSize.height)

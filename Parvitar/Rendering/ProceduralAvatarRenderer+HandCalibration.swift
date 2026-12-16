@@ -134,8 +134,7 @@ extension ProceduralAvatarRenderer {
     }
 
     func storeCalibrationSample(from data: BlendshapeData) {
-        guard data.isFaceDetected else { return }
-        guard let wrist = ProceduralAvatarHands.calibrationReferenceWrist(from: data) else { return }
+        guard data.isFaceDetected, let wrist = ProceduralAvatarHands.calibrationReferenceWrist(from: data) else { return }
         let bounds = data.faceBounds
         guard bounds.z > 0.01, bounds.w > 0.01 else { return }
 

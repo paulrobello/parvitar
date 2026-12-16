@@ -188,10 +188,7 @@ final class ExtensionInstaller: NSObject {
     }
 
     func refreshStatusNow() {
-        guard activeStatusRequest == nil else {
-            return
-        }
-        guard installState != .installing, installState != .uninstalling else {
+        guard activeStatusRequest == nil, installState != .installing, installState != .uninstalling else {
             return
         }
 

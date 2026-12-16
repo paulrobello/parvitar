@@ -173,12 +173,7 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     private func applyFillLightPreference() {
-        guard let camera = selectedCamera else {
-            isFillLightEnabled = false
-            return
-        }
-
-        guard isFillLightSupported else {
+        guard let camera = selectedCamera, isFillLightSupported else {
             isFillLightEnabled = false
             return
         }
