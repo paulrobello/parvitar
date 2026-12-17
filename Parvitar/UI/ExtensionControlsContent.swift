@@ -15,22 +15,29 @@ struct ExtensionControlsContent: View {
     let onClearFallbackImage: () -> Void
 
     var body: some View {
-        // Warning if not in /Applications
-        if !isRunningFromApplications {
-            HStack(alignment: .top, spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("App not in /Applications")
-                        .font(.caption.bold())
-                    Text("System extensions require the app to be in /Applications/ folder")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+        if let guide = setupGuide {
+            ExtensionSetupGuideView(guide: guide) {
+                guideActions(guide.phase)
             }
-            .padding(6)
-            .background(Color.orange.opacity(0.1))
-            .cornerRadius(6)
+        }
+
+        if let error = pipeline.extensionInstaller.lastError {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Copy Diagnostics") {
+                    copyDiagnostics()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(4)
+            .background(Color.red.opacity(0.1))
+            .cornerRadius(4)
         }
 
         HStack {
@@ -84,23 +91,6 @@ struct ExtensionControlsContent: View {
         }
 
         HStack(spacing: 8) {
-            Button("Install Extension") {
-                Task {
-                    do {
-                        try await pipeline.extensionInstaller.install()
-                    } catch {
-                        // Error is also captured in extensionInstaller.lastError
-                    }
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(
-                !isRunningFromApplications ||
-                    pipeline.extensionInstaller.installState == .installing ||
-                    pipeline.extensionInstaller.installState == .awaitingApproval ||
-                    pipeline.extensionInstaller.installState == .uninstalling
-            )
-
             Button("Uninstall Extension") {
                 Task {
                     do {
@@ -125,33 +115,6 @@ struct ExtensionControlsContent: View {
                 pipeline.extensionInstaller.installState == .installing ||
                     pipeline.extensionInstaller.installState == .uninstalling
             )
-        }
-
-        if pipeline.extensionInstaller.installState == .awaitingApproval {
-            Text("Approval required: System Settings > General > Login Items & Extensions > Camera Extensions")
-                .font(.caption)
-                .foregroundStyle(.orange)
-                .padding(4)
-                .background(Color.orange.opacity(0.1))
-                .cornerRadius(4)
-        }
-
-        if let error = pipeline.extensionInstaller.lastError {
-            Text(error)
-                .font(.caption)
-                .foregroundStyle(.red)
-                .textSelection(.enabled)
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(4)
-                .background(Color.red.opacity(0.1))
-                .cornerRadius(4)
-        }
-
-        if pipeline.extensionInstaller.installState == .failed {
-            Text("Check Xcode console for details")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
         }
 
         Divider()
@@ -300,5 +263,75 @@ struct ExtensionControlsContent: View {
                 .background(Color.red.opacity(0.1))
                 .cornerRadius(4)
         }
+    }
+
+    private var setupGuide: ExtensionSetupGuideModel? {
+        let installer = pipeline.extensionInstaller
+        return ExtensionSetupGuideModel.make(
+            installState: installer.installState,
+            isRunningFromApplications: isRunningFromApplications,
+            hasResolvedStatus: installer.hasResolvedStatus,
+            needsUpdate: installer.extensionVersionWarning != nil
+        )
+    }
+
+    @ViewBuilder
+    private func guideActions(_ phase: ExtensionSetupGuideModel.Phase) -> some View {
+        switch phase {
+        case .readyToInstall, .needsUpdate, .failed:
+            Button(phase == .failed ? "Try Again" : "Install Extension") {
+                installExtension()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(
+                pipeline.extensionInstaller.installState == .installing ||
+                    pipeline.extensionInstaller.installState == .awaitingApproval ||
+                    pipeline.extensionInstaller.installState == .uninstalling
+            )
+        case .installing:
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Installing…")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        case .awaitingApproval:
+            Button("Open System Settings") {
+                openSystemSettings()
+            }
+            .buttonStyle(.borderedProminent)
+        case .needsAppInApplications, .ready:
+            EmptyView()
+        }
+    }
+
+    private func installExtension() {
+        Task {
+            do {
+                try await pipeline.extensionInstaller.install()
+            } catch {
+                // Error is also captured in extensionInstaller.lastError
+            }
+        }
+    }
+
+    private func openSystemSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func copyDiagnostics() {
+        let installer = pipeline.extensionInstaller
+        let sections = [
+            "Expected extension: \(installer.expectedExtensionVersion)",
+            "Installed extension: \(installer.installedExtensionVersion)",
+            installer.signingReadinessWarning,
+            installer.lastError
+        ].compactMap(\.self).filter { !$0.isEmpty }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(sections.joined(separator: "\n\n"), forType: .string)
     }
 }

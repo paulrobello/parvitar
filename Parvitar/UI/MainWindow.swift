@@ -149,6 +149,11 @@ struct MainWindow: View {
                 }
                 reloadVirtualCameraFallbackSettings()
             }
+            .onChange(of: pipeline.extensionInstaller.needsAttention, initial: true) { _, needsAttention in
+                if needsAttention {
+                    isExtensionControlsExpanded = true
+                }
+            }
             .onChange(of: selectedProceduralPresetID) { _, newValue in
                 guard let preset = appState.proceduralAvatarPreset(id: newValue) else { return }
                 proceduralPresetName = preset.name

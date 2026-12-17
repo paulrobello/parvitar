@@ -56,7 +56,7 @@ New to Parvitar? Install the prebuilt release — it is signed with a Developer 
 
 1. Open the [latest release](https://github.com/paulrobello/parvitar/releases/latest) and download `parvitar-macos.zip`.
 2. Unzip it and drag **Parvitar.app** into `/Applications`.
-3. Launch Parvitar, click **Install Extension**, and follow [Approving the camera extension](#approving-the-camera-extension).
+3. Launch Parvitar. The **Extension** section opens by itself with a setup guide. Click **Install Extension** and follow [Approving the camera extension](#approving-the-camera-extension).
 4. Start the pipeline. Select "Parvitar Camera" in Zoom, Teams, or any other video app.
 
 ### Build from source
@@ -83,7 +83,7 @@ make install
 
 The app must run from `/Applications` for the camera extension to install. The system extension daemon (`sysextd`) rejects apps outside `/Applications` unless they carry a Developer ID certificate, so running a development build from Xcode's DerivedData path fails with a misleading "Code 4: Extension not found" error whose real cause is this location policy.
 
-1. **Launch Parvitar and click Install Extension.** If user approval is required, the app shows an awaiting-approval state and waits; it does not time out.
+1. **Launch Parvitar and click Install Extension.** While the camera is not set up, the **Extension** section opens by itself and shows the steps, with the action for the current step. If user approval is required, the app shows an awaiting-approval state with an **Open System Settings** button and waits; it does not time out.
 2. **Approve the extension in System Settings** under General > Login Items & Extensions > Camera Extensions.
 3. **Verify the extension is registered.**
 

@@ -81,6 +81,19 @@ final class ExtensionInstaller: NSObject {
     private(set) var installedExtensionVersion: String = "Not installed"
     var extensionVersionWarning: String?
     var signingReadinessWarning: String?
+    /// True once the first status query has answered. Until then the install state is not yet known.
+    private(set) var hasResolvedStatus = false
+
+    /// Whether the camera extension is missing or needs the user's attention.
+    var needsAttention: Bool {
+        guard hasResolvedStatus else {
+            return false
+        }
+        if installState != .installed || extensionVersionWarning != nil {
+            return true
+        }
+        return AppProcessIdentity.requiresApplicationsFolder && !isRunningFromApplications()
+    }
 
     var expectedBundleVersion: String?
     var expectedBundleShortVersion: String?
@@ -220,6 +233,7 @@ final class ExtensionInstaller: NSObject {
         guard installState != .installing, installState != .uninstalling else {
             return
         }
+        hasResolvedStatus = true
 
         guard let property = properties.first(where: { $0.bundleIdentifier == ParvitarConstants.extensionBundleID }) else {
             installedBundleVersion = nil
