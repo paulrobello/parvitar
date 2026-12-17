@@ -92,7 +92,10 @@ jobs:
           fi
           printf '%s' "$MACOS_PROVISION_PROFILE" | base64 --decode > "$APP/Contents/embedded.provisionprofile"
           echo "Embedded profile:"
-          security cms -D -i "$APP/Contents/embedded.provisionprofile" | /usr/libexec/PlistBuddy -c 'Print :Name'
+          PLIST="$RUNNER_TEMP/profile.plist"
+          security cms -D -i "$APP/Contents/embedded.provisionprofile" > "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Print :Name' "$PLIST"
+          rm -f "$PLIST"
 
       - name: Sign with Developer ID
         if: steps.signing-mode.outputs.signed == 'true'
