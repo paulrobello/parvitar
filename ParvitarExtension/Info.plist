@@ -21,7 +21,8 @@
     <key>CMIOExtension</key>
     <dict>
         <key>CMIOExtensionMachServiceName</key>
-        <string>$(TeamIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+        <!-- The CMIO category handler requires the Team ID prefix, and $(TeamIdentifierPrefix) is empty in unsigned CI builds. -->
+        <string>$(DEVELOPMENT_TEAM).$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     </dict>
 </dict>
 </plist>
