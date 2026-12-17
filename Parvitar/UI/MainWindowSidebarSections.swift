@@ -127,7 +127,7 @@ struct MainWindowTrackingSection: View {
             }
             .toggleStyle(.checkbox)
 
-            if !appState.useMockTracker, MicrophonePermissions.status != .authorized {
+            if !appState.useMockTracker, !pipeline.microphoneAuthorized {
                 HStack {
                     Image(systemName: "mic.slash.fill")
                         .foregroundStyle(.red)
@@ -136,7 +136,7 @@ struct MainWindowTrackingSection: View {
                     Spacer()
                     Button("Request") {
                         Task {
-                            _ = await MicrophonePermissions.requestAccess()
+                            pipeline.microphoneAuthorized = await MicrophonePermissions.requestAccess()
                         }
                     }
                     .buttonStyle(.bordered)

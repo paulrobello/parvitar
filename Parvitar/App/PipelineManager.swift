@@ -35,6 +35,9 @@ final class PipelineManager {
     /// Whether the avatar is currently loading.
     var isModelLoading = false
 
+    /// Mirrors the system microphone permission so views that show it re-render when it changes.
+    @MainActor var microphoneAuthorized = MicrophonePermissions.status == .authorized
+
     // MARK: - Components
 
     let cameraManager = CameraManager()

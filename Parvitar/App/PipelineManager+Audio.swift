@@ -7,7 +7,9 @@ import Foundation
 extension PipelineManager {
     func requestMicrophoneAndStartAudio(logDenied: Bool = false) {
         Task {
-            if await MicrophonePermissions.requestAccess() {
+            let granted = await MicrophonePermissions.requestAccess()
+            microphoneAuthorized = granted
+            if granted {
                 try? self.audioManager.start()
             } else if logDenied {
                 self.logger.warning("Microphone access not granted — audio mouth disabled")
