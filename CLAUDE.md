@@ -115,8 +115,13 @@ Core Graphics avatar: draws a face + optional hands using `CGContext`. Appearanc
 
 - Development Team: `QMLVG482FY` (personal)
 - Bundle IDs: `dev.probello.Parvitar`, `dev.probello.Parvitar.Extension`
-- Currently uses "Apple Development" cert — extension requires `/Applications/` location
-- Production deployment needs "Developer ID Application" cert ($99/yr Apple Developer Program) + notarization
+- Local builds use the "Apple Development" cert and must run from `/Applications/` for the extension to activate
+- Releases are signed with "Developer ID Application", notarized and stapled by `.github/workflows/release.yml`. The restricted `com.apple.developer.system-extension.install` entitlement needs `Contents/embedded.provisionprofile`, a Developer ID profile listing the certificate that signed the app.
+
+## Versioning
+
+- The app's version and build come from `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`. Local builds report 0.1.0 (1). The release workflow stamps the tag version (`v0.1.6` → 0.1.6) and its run number, and fails if the built app disagrees.
+- The camera extension's version and build are literals in `ParvitarExtension/Info.plist`. Raise its `CFBundleVersion` whenever the extension's code changes: macOS only replaces an installed extension with a higher version or build, and it can only uninstall the build bundled in the running app.
 
 ## Conventions
 

@@ -195,6 +195,8 @@ The Xcode project (`Parvitar.xcodeproj`) is generated from `project.yml` by Xcod
 | `make validate-extension-layout` | Verify dual extension embedding for macOS 26+ |
 | `make clean` | Remove build artifacts |
 
+Local builds report version 0.1.0 (1). Release builds take their version from the release tag (`v0.1.6` → 0.1.6) and their build number from the release workflow run.
+
 Code conventions: SPDX MIT license headers on source files, `@MainActor` on UI and renderer classes, `@Observable`/`@Bindable` state (legacy `ObservableObject` survives only on CMIO plumbing), `os.Logger` with subsystem `dev.probello.parvitar`, security-scoped bookmarks for sandboxed file access, and large classes split into `+Category` extension files (for example `VisionTracker+Smoothing`).
 
 ## Troubleshooting

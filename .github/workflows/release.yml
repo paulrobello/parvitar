@@ -64,6 +64,19 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      # A release tag stamps the app's version (v0.1.6 -> 0.1.6). Dispatch runs have no tag and get 0.0.0.
+      - name: Resolve app version
+        id: app-version
+        run: |
+          set -euo pipefail
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            [[ "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+              || { echo "Release tag must look like v1.2.3, got ${GITHUB_REF_NAME}" >&2; exit 1; }
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.0" >> "$GITHUB_OUTPUT"
+          fi
+
       # Built unsigned on purpose: xcodebuild refuses a Developer ID build of a
       # system-extension app without App Store Connect profile auth (verified
       # locally). Signing happens after the build with plain codesign, innermost
@@ -73,7 +86,19 @@ jobs:
           set -o pipefail
           xcodebuild -project Parvitar.xcodeproj -scheme Parvitar \
             -configuration Release -derivedDataPath build \
+            MARKETING_VERSION="${{ steps.app-version.outputs.version }}" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -20
+
+      - name: Check app version
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Release/Parvitar.app"
+          SHORT=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
+          BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")
+          EXPECTED="${{ steps.app-version.outputs.version }}"
+          echo "App version: $SHORT ($BUILD)"
+          [ "$SHORT" = "$EXPECTED" ] || { echo "App version $SHORT does not match expected $EXPECTED" >&2; exit 1; }
 
       # The com.apple.developer.system-extension.install entitlement is a
       # restricted entitlement: on Developer ID builds sysextd/amfid reject the
