@@ -75,6 +75,25 @@ jobs:
             -configuration Release -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -20
 
+      # The com.apple.developer.system-extension.install entitlement is a
+      # restricted entitlement: on Developer ID builds sysextd/amfid reject the
+      # app with "unsatisfiedEntitlements" unless a Developer ID provisioning
+      # profile granting it is embedded at Contents/embedded.provisionprofile.
+      - name: Embed provisioning profile
+        if: steps.signing-mode.outputs.signed == 'true'
+        env:
+          MACOS_PROVISION_PROFILE: ${{ secrets.MACOS_PROVISION_PROFILE }}
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Release/Parvitar.app"
+          if [ -z "${MACOS_PROVISION_PROFILE}" ]; then
+            echo "MACOS_PROVISION_PROFILE not configured — a Developer ID build cannot activate its system extension without an embedded provisioning profile." >&2
+            exit 1
+          fi
+          printf '%s' "$MACOS_PROVISION_PROFILE" | base64 --decode > "$APP/Contents/embedded.provisionprofile"
+          echo "Embedded profile:"
+          security cms -D -i "$APP/Contents/embedded.provisionprofile" | /usr/libexec/PlistBuddy -c 'Print :Name'
+
       - name: Sign with Developer ID
         if: steps.signing-mode.outputs.signed == 'true'
         env:
