@@ -213,6 +213,12 @@ Check System Settings > General > Login Items & Extensions > Camera Extensions a
 
 > **Warning:** `make extension-reset` resets global macOS system extension state and affects all system extensions, not only Parvitar. It usually requires admin rights.
 
+### Parvitar camera shows the fallback instead of the avatar
+
+**Cause:** The camera extension only accepts frames from Parvitar running as the installed app in `/Applications`. A copy launched from Downloads, a disk image or anywhere else is rejected, and the extension logs `Rejected sink producer client`.
+
+**Fix:** Move Parvitar to `/Applications`, quit any other copy, and reopen it from there.
+
 ### Extension embedded in only one bundle path
 
 macOS 26+ expects the extension in `Contents/Extensions/` while the legacy path is `Contents/Library/SystemExtensions/`. If only one path exists, `sysextd` can silently fail. Rebuild and run `make validate-extension-layout`.

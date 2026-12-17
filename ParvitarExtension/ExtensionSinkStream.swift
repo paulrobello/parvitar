@@ -3,7 +3,6 @@
 
 import CoreMedia
 @preconcurrency import CoreMediaIO
-import Darwin
 import Foundation
 import os
 import QuartzCore
@@ -195,50 +194,16 @@ final class ExtensionSinkStream: NSObject, CMIOExtensionStreamSource {
         }
 
         // Some macOS builds report the producer signing ID as "unknown".
-        // Fall back to validating the running producer process path/bundle id.
-        if isKnownParvitarProducerProcess(pid: client.pid) {
-            return true
-        }
-
-        #if DEBUG
-            logger.warning(
-                "Sink client unresolved signingID=\(rawSigningID, privacy: .public), pid=\(client.pid); allowing DEBUG"
-            )
-            return true
-        #else
-            return false
-        #endif
-    }
-
-    private func isKnownParvitarProducerProcess(pid: pid_t) -> Bool {
-        guard pid > 0 else {
+        guard let executablePath = AppProcessIdentity.executablePath(ofPID: client.pid) else {
+            logger.error("Sink producer executable path unavailable: pid=\(client.pid)")
             return false
         }
 
-        let bufferSize = 4096
-        var buffer = [CChar](repeating: 0, count: bufferSize)
-        let pathLength = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-        guard pathLength > 0 else {
-            return false
-        }
-
-        let executablePath = String(cString: buffer)
-        guard !executablePath.isEmpty, let appRange = executablePath.range(of: ".app/") else {
-            return false
-        }
-
-        let appPath = String(executablePath[..<appRange.upperBound].dropLast())
-        guard let bundle = Bundle(path: appPath),
-              let bundleIdentifier = bundle.bundleIdentifier
-        else {
-            return false
-        }
-
-        if bundleIdentifier.caseInsensitiveCompare(ParvitarConstants.appBundleID) == .orderedSame {
-            return true
-        }
-
-        return false
+        let isApp = AppProcessIdentity.isAppExecutable(executablePath)
+        logger.info(
+            "Sink producer resolved by executable path: \(executablePath, privacy: .public), pid=\(client.pid), accepted=\(isApp)"
+        )
+        return isApp
     }
 
     private func persistTelemetryIfNeeded(force: Bool) {
