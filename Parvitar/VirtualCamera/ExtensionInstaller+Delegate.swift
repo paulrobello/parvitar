@@ -80,21 +80,12 @@ extension ExtensionInstaller: OSSystemExtensionRequestDelegate {
             }
 
             let nsError = error as NSError
-            var message = "\(nsError.domain) (\(nsError.code)): \(nsError.localizedDescription)"
-
-            // Provide helpful context for common errors
-            if nsError.domain == "OSSystemExtensionErrorDomain", nsError.code == 4 {
-                message += "\n\n\(runtimeDiagnosticsDescription())"
-
-                // Code 4 usually means "not found" but can have multiple causes
-                if !isRunningFromApplications() {
-                    message += "\n\nFix: launch Parvitar from /Applications."
-                    message += "\nRun `make run` to copy and launch the latest build from /Applications."
-                } else {
-                    message += "\n\nFix: ensure /Applications/Parvitar.app contains the latest"
-                    message += "\nembedded extension and re-run `make run`."
-                }
-            }
+            let message = failureMessage(
+                domain: nsError.domain,
+                code: nsError.code,
+                localizedDescription: nsError.localizedDescription,
+                isUninstall: installState == .uninstalling
+            )
 
             logger.error("Extension request failed — domain: \(nsError.domain, privacy: .public), code: \(nsError.code, privacy: .public)")
             logger.error("Extension request failure description: \(nsError.localizedDescription, privacy: .public)")

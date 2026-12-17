@@ -149,10 +149,39 @@ extension ExtensionInstaller {
         extensionVersionWarning = versionMatches
             ? nil
             : """
-            Installed extension version (\(installedExtensionVersion)) does not match
-            the version embedded in this app (\(expectedExtensionVersion)).
-            macOS may still be using an older extension. Try uninstalling and reinstalling the extension.
+            Installed camera extension (\(installedExtensionVersion)) is not the build
+            embedded in this app (\(expectedExtensionVersion)).
+            Click Install Extension to update it.
             """
+    }
+
+    /// Message for a failed activation or deactivation request, with the cause of Code 4 in user terms.
+    func failureMessage(domain: String, code: Int, localizedDescription: String, isUninstall: Bool) -> String {
+        let message = "\(domain) (\(code)): \(localizedDescription)"
+        guard domain == "OSSystemExtensionErrorDomain", code == 4 else {
+            return message
+        }
+
+        // Code 4 is "extension not found". macOS matches the installed extension against the version
+        // and build embedded in the requesting app, so an updated app cannot uninstall an older build.
+        var hint = if isUninstall {
+            if installedBundleVersion == nil {
+                "There is no camera extension to uninstall."
+            } else if extensionVersionWarning != nil {
+                """
+                macOS can only uninstall the camera extension build bundled with this app.
+                Installed: \(installedExtensionVersion). Bundled: \(expectedExtensionVersion).
+                Click Install Extension to update it instead.
+                """
+            } else {
+                "macOS could not find the camera extension to uninstall. Click Refresh Status and try again."
+            }
+        } else if !isRunningFromApplications() {
+            "Fix: move Parvitar to the Applications folder and open it from there."
+        } else {
+            "Fix: install Parvitar again. Its bundle does not contain the camera extension macOS expects."
+        }
+        return "\(message)\n\n\(hint)\n\n\(runtimeDiagnosticsDescription())"
     }
 
     func updateSigningReadinessStatus(extensionPath: String) {

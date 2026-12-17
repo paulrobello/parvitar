@@ -103,9 +103,11 @@ struct ExtensionControlsContent: View {
             .buttonStyle(.bordered)
             .foregroundStyle(.red)
             .disabled(
-                pipeline.extensionInstaller.installState == .installing ||
+                !pipeline.extensionInstaller.canUninstall ||
+                    pipeline.extensionInstaller.installState == .installing ||
                     pipeline.extensionInstaller.installState == .uninstalling
             )
+            .help(uninstallHelp)
 
             Button("Refresh Status") {
                 pipeline.extensionInstaller.refreshStatusNow()
@@ -263,6 +265,17 @@ struct ExtensionControlsContent: View {
                 .background(Color.red.opacity(0.1))
                 .cornerRadius(4)
         }
+    }
+
+    private var uninstallHelp: String {
+        let installer = pipeline.extensionInstaller
+        if installer.installedBundleVersion == nil {
+            return "No camera extension is installed."
+        }
+        if !installer.canUninstall {
+            return "macOS can only uninstall the camera extension build bundled with this app. Install the update first."
+        }
+        return "Remove the Parvitar camera from this Mac"
     }
 
     private var setupGuide: ExtensionSetupGuideModel? {

@@ -28,7 +28,7 @@ final class ExtensionInstaller: NSObject {
                 Canonical path: \(canonicalPath)
                 Executable path: \(executablePath)
 
-                Fix: run `make run` so the app is copied to /Applications and launched there.
+                Fix: move Parvitar to the Applications folder and open it from there.
                 """
             case let .missingEmbeddedExtension(expectedBundleIdentifier, searchedDirectories, discoveredBundleIdentifiers):
                 let searched = searchedDirectories.joined(separator: ", ")
@@ -93,6 +93,12 @@ final class ExtensionInstaller: NSObject {
             return true
         }
         return AppProcessIdentity.requiresApplicationsFolder && !isRunningFromApplications()
+    }
+
+    /// Whether Uninstall can work. macOS matches the installed extension against the build embedded in
+    /// this app, so only a matching installed build can be uninstalled.
+    var canUninstall: Bool {
+        installedBundleVersion != nil && extensionVersionWarning == nil
     }
 
     var expectedBundleVersion: String?

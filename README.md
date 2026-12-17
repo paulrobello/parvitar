@@ -219,6 +219,12 @@ Check System Settings > General > Login Items & Extensions > Camera Extensions a
 
 **Fix:** Move Parvitar to `/Applications`, quit any other copy, and reopen it from there.
 
+### Uninstall Extension fails with Code 4 after updating the app
+
+**Cause:** macOS can only uninstall the camera extension build that is bundled inside the running app. After an app update the installed build is older than the bundled one, so the deactivation request returns `OSSystemExtensionErrorDomain error 4` (extension not found). The button is disabled in that state.
+
+**Fix:** Click **Install Extension**. It replaces the installed build with the bundled one, and Uninstall works again once they match.
+
 ### Extension embedded in only one bundle path
 
 macOS 26+ expects the extension in `Contents/Extensions/` while the legacy path is `Contents/Library/SystemExtensions/`. If only one path exists, `sysextd` can silently fail. Rebuild and run `make validate-extension-layout`.

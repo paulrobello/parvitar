@@ -95,8 +95,13 @@ struct ExtensionSetupGuideModel: Equatable {
             return ExtensionSetupGuideModel(
                 phase: .needsUpdate,
                 headline: "Update the camera extension",
-                steps: [Step(title: "Install the camera extension", detail: nil, status: .current)]
-                    + afterInstallSteps
+                steps: [
+                    Step(
+                        title: "Install the camera extension",
+                        detail: "Click Install Extension to replace the installed build with the one bundled in this app.",
+                        status: .current
+                    )
+                ] + afterInstallSteps
             )
         case .unknown, .uninstalled, .uninstalling:
             return ExtensionSetupGuideModel(
