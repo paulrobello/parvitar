@@ -10,14 +10,11 @@ import os
 /// Errors specific to the pixel avatar renderer.
 enum PixelAvatarError: LocalizedError {
     case missingBaseSprite
-    case invalidSpriteDirectory
 
     var errorDescription: String? {
         switch self {
         case .missingBaseSprite:
             "base.png not found in sprite directory"
-        case .invalidSpriteDirectory:
-            "Invalid sprite directory path"
         }
     }
 }
@@ -149,10 +146,6 @@ final class PixelAvatarRenderer: AvatarRenderer {
         subsystem: ParvitarConstants.logSubsystem,
         category: "PixelAvatarRenderer"
     )
-
-    // MARK: - Debug Logging
-
-    private var logCounter: Int = 0
 
     // MARK: - Init
 
@@ -425,13 +418,6 @@ final class PixelAvatarRenderer: AvatarRenderer {
         let eyeState = determineEyeState()
         let mouthState = determineMouthState()
 
-        // Log head rotation periodically for debugging
-        logCounter += 1
-        if logCounter % 90 == 0 {
-            let roll = currentData.headRotation.z
-            logger.debug("headRotation.z=\(roll) * sens=\(self.headTiltSensitivity) = \(roll * self.headTiltSensitivity) (threshold=0.05)")
-        }
-
         // Priority 1: Eyes closed + mouth open → blink while talking
         if eyeState == .closed, mouthState == .open,
            let img = blinkTalkingImage {
@@ -609,7 +595,6 @@ final class PixelAvatarRenderer: AvatarRenderer {
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
         else {
-            logger.debug("Could not load sprite: \(url.lastPathComponent)")
             return nil
         }
         return image
