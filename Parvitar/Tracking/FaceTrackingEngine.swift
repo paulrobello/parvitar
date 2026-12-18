@@ -6,7 +6,7 @@ import Foundation
 
 /// Protocol for face tracking engines that extract blendshapes from video frames.
 ///
-/// Implementations include MediaPipe (primary), CoreML (fallback), and Vision (last resort).
+/// VisionTracker processes camera input. MockTracker provides synthetic input.
 protocol FaceTrackingEngine: AnyObject {
     /// Human-readable name of the tracking engine.
     var name: String { get }

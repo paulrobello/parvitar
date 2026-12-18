@@ -6,9 +6,12 @@ import Foundation
 @MainActor
 extension PipelineManager {
     func requestMicrophoneAndStartAudio(logDenied: Bool = false) {
+        guard let session = sessionID else { return }
         Task {
             let granted = await MicrophonePermissions.requestAccess()
             microphoneAuthorized = granted
+            guard sessionID == session, let activeState,
+                  activeState.useAudioDrivenMouth || activeState.useAudioMouthFallback else { return }
             if granted {
                 try? self.audioManager.start()
             } else if logDenied {
@@ -20,7 +23,7 @@ extension PipelineManager {
     /// Updates audio device ID.
     func setAudioDeviceID(_ deviceID: String?) {
         audioManager.selectedDeviceID = deviceID
-        if isRunning, audioManager.currentVolume > 0 || tracker != nil {
+        if isRunning, let activeState, activeState.useAudioDrivenMouth || activeState.useAudioMouthFallback {
             // Restart audio to apply new device
             audioManager.stop()
             requestMicrophoneAndStartAudio()
@@ -55,20 +58,8 @@ extension PipelineManager {
         let shouldApply = appState.useAudioDrivenMouth || (appState.useAudioMouthFallback && !data.isFaceDetected)
 
         if shouldApply {
-            let vol = audioManager.currentVolume
-            data[.jawOpen] = vol
-            // Close mouth if jaw is open
+            data[.jawOpen] = audioManager.currentVolume
             data[.mouthClose] = 0
-
-            // Set responsive smoothing for audio mouth
-            if let vision = tracker as? VisionTracker {
-                vision.mouthSmoothing = 0.1
-            }
-        } else {
-            // Restore user smoothing for face tracking
-            if let vision = tracker as? VisionTracker {
-                vision.mouthSmoothing = Float(appState.mouthSmoothing)
-            }
         }
     }
 }

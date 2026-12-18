@@ -20,7 +20,10 @@ final class VisionTracker: FaceTrackingEngine {
     var onTrackingUpdate: ((BlendshapeData) -> Void)?
 
     /// Whether hand tracking is enabled.
-    var isHandTrackingEnabled = true
+    var isHandTrackingEnabled: Bool {
+        get { tuning.isHandTrackingEnabled }
+        set { tuning.isHandTrackingEnabled = newValue }
+    }
 
     private let logger = Logger(
         subsystem: ParvitarConstants.logSubsystem,
@@ -33,35 +36,26 @@ final class VisionTracker: FaceTrackingEngine {
         qos: .userInteractive
     )
 
-    /// Base smoothing amount for brows/cheeks/other (0.1–0.9).
-    /// Internally converted: EMA alpha = 1 - smoothingAmount.
-    var smoothingAmount: Float = 0.8 {
-        didSet { applySmoothingParameters() }
+    struct Tuning: Equatable, Sendable {
+        var smoothingAmount: Float = 0.8
+        var eyeSmoothing: Float = 0.45
+        var mouthSmoothing: Float = 0.1
+        var handSmoothing: Float = 0.1
+        var expressionSensitivity: Float = 2
+        var glassesMode = true
+        var useSymmetricBlink = true
+        var isHandTrackingEnabled = true
     }
 
-    /// Eye region smoothing (0.1–0.9, default higher to reduce jitter).
-    var eyeSmoothing: Float = 0.85 {
-        didSet { applySmoothingParameters() }
+    private let requested = OSAllocatedUnfairLock(initialState: Tuning())
+    var tuning: Tuning {
+        get { requested.withLock { $0 } }
+        set { requested.withLock { $0 = newValue } }
     }
 
-    /// Mouth region smoothing (0.1–0.9, default lower for responsiveness).
-    var mouthSmoothing: Float = 0.1 {
-        didSet { applySmoothingParameters() }
-    }
-
-    /// Hand tracking smoothing (0.1–0.9, default 0.8).
-    var handSmoothing: Float = 0.8 {
-        didSet { applySmoothingParameters() }
-    }
-
-    /// Expression sensitivity multiplier (amplifies blendshape values).
-    var expressionSensitivity: Float = 1.5
-
-    /// Whether glasses mode is enabled (relaxed eye tracking).
-    var glassesMode = false
-
-    /// Whether symmetric blink is enabled (bypasses asymmetry boost).
-    var useSymmetricBlink = false
+    // Only the capture queue mutates the filters and their active configuration.
+    private var active = Tuning()
+    private var requests = VisionTrackerCapture.makeRequestBundle(isHandTrackingEnabled: true)
 
     /// Previous blendshape data for smoothing.
     private var previousData: BlendshapeData?
@@ -139,6 +133,14 @@ final class VisionTracker: FaceTrackingEngine {
 
     func stop() {
         isRunning = false
+        processingQueue.sync {
+            resetTracking()
+            latestData = .empty
+        }
+        logger.info("Vision tracker stopped")
+    }
+
+    private func resetTracking() {
         previousData = nil
         calibration = FaceCalibration()
         calibrationFrameCount = 0
@@ -154,14 +156,14 @@ final class VisionTracker: FaceTrackingEngine {
                 rightHandFilters: rightHandFilters
             )
         )
-
-        logger.info("Vision tracker stopped")
     }
 
     func processFrame(_ pixelBuffer: CVPixelBuffer, timestamp: TimeInterval) -> BlendshapeData {
-        processingQueue.sync {
+        let result = processingQueue.sync {
             processFrameInternal(pixelBuffer, timestamp: timestamp)
         }
+        onTrackingUpdate?(result)
+        return result
     }
 
     private func processFrameInternal(_ pixelBuffer: CVPixelBuffer, timestamp: TimeInterval) -> BlendshapeData {
@@ -170,15 +172,29 @@ final class VisionTracker: FaceTrackingEngine {
             orientation: .up,
             options: [:]
         )
-        let requestBundle = VisionTrackerCapture.makeRequestBundle(
-            isHandTrackingEnabled: isHandTrackingEnabled
-        )
+        let next = tuning
+        if next != active {
+            if next.isHandTrackingEnabled != active.isHandTrackingEnabled {
+                requests = VisionTrackerCapture.makeRequestBundle(isHandTrackingEnabled: next.isHandTrackingEnabled)
+                previousData?.leftHand = HandData()
+                previousData?.rightHand = HandData()
+                clearHandHoldFrames()
+                for filter in leftHandFilters.values { filter.reset() }
+                for filter in rightHandFilters.values { filter.reset() }
+            }
+            active = next
+            applySmoothingParameters()
+        }
+        let requestBundle = requests
 
         do {
             try handler.perform(requestBundle.requests)
         } catch {
             logger.debug("Vision request failed: \(error.localizedDescription)")
-            return BlendshapeData.empty
+            var missing = BlendshapeData.empty
+            missing.timestamp = timestamp
+            latestData = missing
+            return missing
         }
 
         var data = BlendshapeData.empty
@@ -209,6 +225,7 @@ final class VisionTracker: FaceTrackingEngine {
             updateCalibration(from: data, landmarks: landmarks, observation: observation)
 
             // Apply expression sensitivity multiplier
+            let expressionSensitivity = active.expressionSensitivity
             if expressionSensitivity != 1.0 {
                 for blendshape in Blendshape.allCases {
                     data[blendshape] = clamp(data[blendshape] * expressionSensitivity, 0, 1)
@@ -238,7 +255,6 @@ final class VisionTracker: FaceTrackingEngine {
 
         previousData = data
         latestData = data
-        onTrackingUpdate?(data)
         return data
     }
 
@@ -255,8 +271,8 @@ final class VisionTracker: FaceTrackingEngine {
 
     private func makeBlendshapeContext() -> VisionTrackerBlendshapeMapping.Context {
         VisionTrackerBlendshapeMapping.Context(
-            glassesMode: glassesMode,
-            useSymmetricBlink: useSymmetricBlink,
+            glassesMode: active.glassesMode,
+            useSymmetricBlink: active.useSymmetricBlink,
             leftEyeOpenEAR: calibration.leftEyeOpenEAR,
             rightEyeOpenEAR: calibration.rightEyeOpenEAR,
             previousBlinkLeft: previousData?[.eyeBlinkLeft] ?? 0,
@@ -373,8 +389,7 @@ final class VisionTracker: FaceTrackingEngine {
 
     /// Resets calibration (e.g., when user requests recalibration).
     func recalibrate() {
-        calibration = FaceCalibration()
-        calibrationFrameCount = 0
+        processingQueue.sync { resetTracking() }
         logger.info("Calibration reset — will recalibrate from next frames")
     }
 
@@ -405,10 +420,10 @@ final class VisionTracker: FaceTrackingEngine {
     /// Applies user-facing smoothing sliders to the active One Euro filters.
     private func applySmoothingParameters() {
         VisionTrackerSmoothing.applySmoothingParameters(
-            smoothingAmount: smoothingAmount,
-            eyeSmoothing: eyeSmoothing,
-            mouthSmoothing: mouthSmoothing,
-            handSmoothing: handSmoothing,
+            smoothingAmount: active.smoothingAmount,
+            eyeSmoothing: active.eyeSmoothing,
+            mouthSmoothing: active.mouthSmoothing,
+            handSmoothing: active.handSmoothing,
             blendshapeFilters: blendshapeFilters,
             leftHandFilters: leftHandFilters,
             rightHandFilters: rightHandFilters,

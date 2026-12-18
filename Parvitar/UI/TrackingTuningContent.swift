@@ -13,15 +13,17 @@ struct TrackingTuningContent: View {
         // Tuning sliders are rendered outside the List to avoid
         // re-render-during-drag issues with @Observable bindings.
         CollapsibleGroupBox("Tracking Tuning", isExpanded: $isTrackingTuningExpanded) {
-            TuningSlider(
-                label: "Head Sensitivity",
-                value: $state.headSensitivity,
-                range: 0.5 ... 5.0,
-                step: 0.1,
-                format: "%.1f"
-            )
-            .onChange(of: appState.headSensitivity) { _, newValue in
-                pipeline.setHeadSensitivity(newValue)
+            if appState.rendererType == .vrm {
+                TuningSlider(
+                    label: "Head Sensitivity",
+                    value: $state.headSensitivity,
+                    range: 0.5 ... 5.0,
+                    step: 0.1,
+                    format: "%.1f"
+                )
+                .onChange(of: appState.headSensitivity) { _, newValue in
+                    pipeline.setHeadSensitivity(newValue)
+                }
             }
 
             TuningSlider(
@@ -79,37 +81,41 @@ struct TrackingTuningContent: View {
                 pipeline.setHandSmoothing(newValue)
             }
 
-            TuningSlider(
-                label: "Pupil Deadband",
-                value: $state.proceduralPupilDeadband,
-                range: 0.0 ... 0.3,
-                step: 0.01,
-                format: "%.2f"
-            )
-            .onChange(of: appState.proceduralPupilDeadband) { _, newValue in
-                pipeline.setProceduralPupilDeadband(newValue)
+            if appState.rendererType == .procedural {
+                TuningSlider(
+                    label: "Pupil Deadband",
+                    value: $state.proceduralPupilDeadband,
+                    range: 0.0 ... 0.3,
+                    step: 0.01,
+                    format: "%.2f"
+                )
+                .onChange(of: appState.proceduralPupilDeadband) { _, newValue in
+                    pipeline.setProceduralPupilDeadband(newValue)
+                }
+
+                TuningSlider(
+                    label: "Pupil Smoothing",
+                    value: $state.proceduralPupilSmoothing,
+                    range: 0.0 ... 0.97,
+                    step: 0.01,
+                    format: "%.2f"
+                )
+                .onChange(of: appState.proceduralPupilSmoothing) { _, newValue in
+                    pipeline.setProceduralPupilSmoothing(newValue)
+                }
             }
 
-            TuningSlider(
-                label: "Pupil Smoothing",
-                value: $state.proceduralPupilSmoothing,
-                range: 0.0 ... 0.97,
-                step: 0.01,
-                format: "%.2f"
-            )
-            .onChange(of: appState.proceduralPupilSmoothing) { _, newValue in
-                pipeline.setProceduralPupilSmoothing(newValue)
-            }
-
-            TuningSlider(
-                label: "Mouth Height",
-                value: $state.mouthHeightOffset,
-                range: -0.5 ... 0.5,
-                step: 0.01,
-                format: "%.2f"
-            )
-            .onChange(of: appState.mouthHeightOffset) { _, newValue in
-                pipeline.setMouthHeightOffset(newValue)
+            if appState.rendererType == .pixel, appState.spriteDirectoryURL == nil {
+                TuningSlider(
+                    label: "Mouth Height",
+                    value: $state.mouthHeightOffset,
+                    range: -0.5 ... 0.5,
+                    step: 0.01,
+                    format: "%.2f"
+                )
+                .onChange(of: appState.mouthHeightOffset) { _, newValue in
+                    pipeline.setMouthHeightOffset(newValue)
+                }
             }
 
             TuningSlider(
@@ -133,6 +139,7 @@ struct TrackingTuningContent: View {
                 pipeline.setHandSmoothing(appState.handSmoothing)
                 pipeline.setProceduralPupilDeadband(appState.proceduralPupilDeadband)
                 pipeline.setProceduralPupilSmoothing(appState.proceduralPupilSmoothing)
+                pipeline.setMouthHeightOffset(appState.mouthHeightOffset)
                 pipeline.setAudioMouthSensitivity(appState.audioMouthSensitivity)
                 pipeline.setPixelHeadTiltSensitivity(appState.pixelHeadTiltSensitivity)
                 pipeline.setPixelEyeBlinkSensitivity(appState.pixelEyeBlinkSensitivity)

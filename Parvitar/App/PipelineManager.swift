@@ -48,6 +48,8 @@ final class PipelineManager {
 
     var renderer: (any AvatarRenderer)?
 
+    @ObservationIgnored weak var activeState: AppState?
+    @ObservationIgnored var activeRendererType: RendererType?
     var tracker: (any FaceTrackingEngine)?
     var latestCameraFrame: CVPixelBuffer?
     var fallbackPool: CVPixelBufferPool?
@@ -80,6 +82,7 @@ final class PipelineManager {
     // MARK: - Tracking Stabilization
 
     private var lastStableTrackingData: BlendshapeData?
+    private var recoveryCandidate: BlendshapeData?
     private var isTrackingFrozen = false
     private var stableTrackingFrames = 0
     private let stabilizationRecoveryFrames = 4
@@ -113,7 +116,7 @@ final class PipelineManager {
             return 0
 
         case .closing:
-            let elapsed = Float(now - blinkPhaseStart)
+            let elapsed = max(0, Float(now - blinkPhaseStart))
             let progress = elapsed / BlinkPhase.closeDuration
             if progress >= 1.0 {
                 blinkPhase = .closed
@@ -149,6 +152,11 @@ final class PipelineManager {
         }
     }
 
+    func resetArtificialBlink() {
+        blinkPhase = .open
+        nextBlinkTime = 0
+    }
+
     /// Applies global symmetric and artificial blinks to the given blendshape data.
     func applyGlobalBlinks(to data: inout BlendshapeData, appState: AppState) {
         // Apply Global Symmetric Blink
@@ -169,50 +177,44 @@ final class PipelineManager {
     /// Holds the last stable frame when tracking becomes erratic.
     func applyTrackingStabilization(to data: BlendshapeData, appState: AppState) -> BlendshapeData {
         guard appState.useTrackingStabilization else {
-            isTrackingFrozen = false
-            stableTrackingFrames = 0
-            if data.isFaceDetected {
-                lastStableTrackingData = data
-            }
+            resetTrackingStabilizationState()
+            return data
+        }
+        guard let stable = lastStableTrackingData else {
+            if data.isFaceDetected { lastStableTrackingData = data }
             return data
         }
 
-        let unstable = isTrackingUnstable(data)
-
-        if unstable {
+        if !data.isFaceDetected || isTrackingFrozen || isTrackingUnstable(data, comparedTo: stable) {
             isTrackingFrozen = true
-            stableTrackingFrames = 0
-            guard var heldData = lastStableTrackingData else {
-                return data
+            if data.isFaceDetected {
+                // Compare a new pose with its own recent samples. It may never return to the old position.
+                if let candidate = recoveryCandidate, !isTrackingUnstable(data, comparedTo: candidate) {
+                    stableTrackingFrames += 1
+                } else {
+                    stableTrackingFrames = 1
+                }
+                recoveryCandidate = data
+            } else {
+                recoveryCandidate = nil
+                stableTrackingFrames = 0
             }
-            heldData.timestamp = data.timestamp
-            heldData.isFaceDetected = data.isFaceDetected
-            return heldData
-        }
-
-        if isTrackingFrozen {
-            stableTrackingFrames += 1
-            if stableTrackingFrames < stabilizationRecoveryFrames, var heldData = lastStableTrackingData {
-                heldData.timestamp = data.timestamp
-                heldData.isFaceDetected = data.isFaceDetected
-                return heldData
+            if stableTrackingFrames < stabilizationRecoveryFrames {
+                var held = stable
+                held.timestamp = data.timestamp
+                held.isFaceDetected = data.isFaceDetected
+                held.leftHand = data.leftHand
+                held.rightHand = data.rightHand
+                held.gestures = data.gestures
+                return held
             }
-
-            isTrackingFrozen = false
-            stableTrackingFrames = 0
+            resetTrackingStabilizationState()
         }
-
-        if data.isFaceDetected {
-            lastStableTrackingData = data
-        }
-
+        lastStableTrackingData = data
         return data
     }
 
-    private func isTrackingUnstable(_ current: BlendshapeData) -> Bool {
-        guard current.isFaceDetected else { return true }
-        guard let lastStable = lastStableTrackingData, lastStable.isFaceDetected else { return false }
-
+    private func isTrackingUnstable(_ current: BlendshapeData, comparedTo lastStable: BlendshapeData) -> Bool {
         let headRotationDelta = simd_length(current.headRotation - lastStable.headRotation)
         let headTranslationDelta = simd_length(current.headTranslation - lastStable.headTranslation)
 
@@ -248,6 +250,7 @@ final class PipelineManager {
 
     func resetTrackingStabilizationState() {
         lastStableTrackingData = nil
+        recoveryCandidate = nil
         isTrackingFrozen = false
         stableTrackingFrames = 0
     }

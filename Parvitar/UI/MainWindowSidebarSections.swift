@@ -29,6 +29,7 @@ struct MainWindowCameraSection: View {
                     if pipeline.isCameraCapturing {
                         pipeline.cameraManager.stopCapture()
                         pipeline.isCameraCapturing = false
+                        pipeline.clearCameraTracking()
                     } else {
                         try? pipeline.cameraManager.startCapture()
                         pipeline.isCameraCapturing = pipeline.cameraManager.isCapturing
@@ -98,7 +99,7 @@ struct MainWindowTrackingSection: View {
                         .onChange(of: appState.isHandTrackingEnabled) { _, newValue in
                             pipeline.setHandTrackingEnabled(newValue)
                         }
-                        .help("Detects hand/finger movement (used by Procedural and VRM arm-hand posing)")
+                        .help("Track hands and gestures for the avatar")
 
                     Toggle("Glasses Mode", isOn: $state.useGlassesMode)
                         .onChange(of: appState.useGlassesMode) { _, newValue in
@@ -137,6 +138,9 @@ struct MainWindowTrackingSection: View {
                     Button("Request") {
                         Task {
                             pipeline.microphoneAuthorized = await MicrophonePermissions.requestAccess()
+                            if pipeline.microphoneAuthorized, appState.useAudioDrivenMouth || appState.useAudioMouthFallback {
+                                pipeline.requestMicrophoneAndStartAudio()
+                            }
                         }
                     }
                     .buttonStyle(.bordered)
@@ -191,7 +195,7 @@ struct MainWindowRenderingSection: View {
                 .onChange(of: appState.useArtificialBlink) { _, newValue in
                     pipeline.setArtificialBlink(newValue)
                 }
-                .help("Disable eye tracking and use periodic automatic blinks")
+                .help("Replace tracked blinks with automatic blinks while keeping gaze tracking")
                 .disabled(appState.rendererType == .pixel && appState.pixelManualOverride)
 
             Toggle("Blendshape Debug", isOn: $state.showBlendshapeDebug)

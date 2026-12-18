@@ -128,16 +128,10 @@ enum VisionTrackerBlendshapeMapping {
         let outerPts = outerLips.normalizedPoints
         let innerPts = innerLips.normalizedPoints
 
-        let outerMinY = outerPts.map(\.y).min() ?? 0
-        let outerMaxY = outerPts.map(\.y).max() ?? 0
-        let outerMinX = outerPts.map(\.x).min() ?? 0
-        let outerMaxX = outerPts.map(\.x).max() ?? 0
-        let mouthHeight = Float(outerMaxY - outerMinY)
-        let mouthWidth = Float(outerMaxX - outerMinX)
-
-        let innerMinY = innerPts.map(\.y).min() ?? 0
-        let innerMaxY = innerPts.map(\.y).max() ?? 0
-        let innerGap = Float(innerMaxY - innerMinY)
+        guard let mouth = mouthGeometry(outer: outerPts, inner: innerPts) else { return }
+        let mouthHeight = mouth.height
+        let mouthWidth = mouth.width
+        let innerGap = mouth.gap
 
         let jawOpenValue = (innerGap - context.mouthClosedGap) / 0.12
         data[.jawOpen] = clamp(jawOpenValue, 0, 1)
@@ -161,7 +155,7 @@ enum VisionTrackerBlendshapeMapping {
         }
 
         if outerPts.count >= 14 {
-            let centerX = (outerMinX + outerMaxX) / 2
+            let centerX = mouth.center.x
             let horizontalShift = Float(centerX - 0.5)
             data[.mouthLeft] = clamp(-horizontalShift * 5, 0, 1)
             data[.mouthRight] = clamp(horizontalShift * 5, 0, 1)
@@ -175,8 +169,8 @@ enum VisionTrackerBlendshapeMapping {
                 data[.mouthStretchRight] = clamp(stretchValue, 0, 1)
             }
 
-            let upperLipY = Float(outerMaxY)
-            let lowerLipY = Float(outerMinY)
+            let upperLipY = Float(mouth.center.y) + mouthHeight / 2
+            let lowerLipY = Float(mouth.center.y) - mouthHeight / 2
             data[.mouthUpperUpLeft] = clamp((upperLipY - context.upperLipBaseline) / 0.04, 0, 1)
             data[.mouthUpperUpRight] = data[.mouthUpperUpLeft]
             data[.mouthLowerDownLeft] = clamp((context.lowerLipBaseline - lowerLipY) / 0.04, 0, 1)
@@ -215,15 +209,15 @@ enum VisionTrackerBlendshapeMapping {
                 let eyeWidth = (eyePts.map(\.x).max() ?? 0) - (eyePts.map(\.x).min() ?? 0)
                 let eyeHeight = (eyePts.map(\.y).max() ?? 0) - (eyePts.map(\.y).min() ?? 0)
 
-                guard eyeWidth > 0.001, eyeHeight > 0.001 else { return }
+                if eyeWidth > 0.001, eyeHeight > 0.001 {
+                    let hOffset = Float((pupil.x - eyeCenterX) / eyeWidth) - context.leftGazeOffset.x
+                    let vOffset = Float((pupil.y - eyeCenterY) / eyeHeight) - context.leftGazeOffset.y
 
-                let hOffset = Float((pupil.x - eyeCenterX) / eyeWidth) - context.leftGazeOffset.x
-                let vOffset = Float((pupil.y - eyeCenterY) / eyeHeight) - context.leftGazeOffset.y
-
-                data[.eyeLookOutLeft] = clamp(-hOffset * gazeSensitivity, 0, 1)
-                data[.eyeLookInLeft] = clamp(hOffset * gazeSensitivity, 0, 1)
-                data[.eyeLookUpLeft] = clamp(vOffset * gazeSensitivity, 0, 1)
-                data[.eyeLookDownLeft] = clamp(-vOffset * gazeSensitivity, 0, 1)
+                    data[.eyeLookOutLeft] = clamp(-hOffset * gazeSensitivity, 0, 1)
+                    data[.eyeLookInLeft] = clamp(hOffset * gazeSensitivity, 0, 1)
+                    data[.eyeLookUpLeft] = clamp(vOffset * gazeSensitivity, 0, 1)
+                    data[.eyeLookDownLeft] = clamp(-vOffset * gazeSensitivity, 0, 1)
+                }
             }
         }
 
@@ -237,15 +231,15 @@ enum VisionTrackerBlendshapeMapping {
                 let eyeWidth = (eyePts.map(\.x).max() ?? 0) - (eyePts.map(\.x).min() ?? 0)
                 let eyeHeight = (eyePts.map(\.y).max() ?? 0) - (eyePts.map(\.y).min() ?? 0)
 
-                guard eyeWidth > 0.001, eyeHeight > 0.001 else { return }
+                if eyeWidth > 0.001, eyeHeight > 0.001 {
+                    let hOffset = Float((pupil.x - eyeCenterX) / eyeWidth) - context.rightGazeOffset.x
+                    let vOffset = Float((pupil.y - eyeCenterY) / eyeHeight) - context.rightGazeOffset.y
 
-                let hOffset = Float((pupil.x - eyeCenterX) / eyeWidth) - context.rightGazeOffset.x
-                let vOffset = Float((pupil.y - eyeCenterY) / eyeHeight) - context.rightGazeOffset.y
-
-                data[.eyeLookOutRight] = clamp(hOffset * gazeSensitivity, 0, 1)
-                data[.eyeLookInRight] = clamp(-hOffset * gazeSensitivity, 0, 1)
-                data[.eyeLookUpRight] = clamp(vOffset * gazeSensitivity, 0, 1)
-                data[.eyeLookDownRight] = clamp(-vOffset * gazeSensitivity, 0, 1)
+                    data[.eyeLookOutRight] = clamp(hOffset * gazeSensitivity, 0, 1)
+                    data[.eyeLookInRight] = clamp(-hOffset * gazeSensitivity, 0, 1)
+                    data[.eyeLookUpRight] = clamp(vOffset * gazeSensitivity, 0, 1)
+                    data[.eyeLookDownRight] = clamp(-vOffset * gazeSensitivity, 0, 1)
+                }
             }
         }
 
@@ -255,25 +249,54 @@ enum VisionTrackerBlendshapeMapping {
         data[.noseSneerRight] = clamp(data[.mouthUpperUpRight] * 0.4, 0, 1)
     }
 
-    private static func eyeAspectRatio(points: [CGPoint]) -> Float {
+    struct MouthGeometry {
+        let center: CGPoint
+        let width: Float
+        let height: Float
+        let gap: Float
+    }
+
+    /// Lip corners define a local horizontal axis. Screen-space height grows with roll even for a closed mouth.
+    static func mouthGeometry(outer: [CGPoint], inner: [CGPoint]) -> MouthGeometry? {
+        guard outer.count >= 4, inner.count >= 2, let left = outer.min(by: { $0.x < $1.x }),
+              let right = outer.max(by: { $0.x < $1.x }) else { return nil }
+        let width = hypot(right.x - left.x, right.y - left.y)
+        guard width > 0.001 else { return nil }
+        let normal = CGPoint(x: (left.y - right.y) / width, y: (right.x - left.x) / width)
+        func span(_ points: [CGPoint]) -> Float {
+            var low = CGFloat.infinity, high = -CGFloat.infinity
+            for point in points {
+                let projected = point.x * normal.x + point.y * normal.y
+                low = min(low, projected)
+                high = max(high, projected)
+            }
+            return Float(high - low)
+        }
+        let center = CGPoint(x: (left.x + right.x) / 2, y: averageY(outer))
+        return MouthGeometry(center: center, width: Float(width), height: span(outer), gap: span(inner))
+    }
+
+    static func eyeAspectRatio(points: [CGPoint]) -> Float {
         guard points.count >= 6 else { return 0.2 }
 
-        let minX = points.map(\.x).min() ?? 0
-        let maxX = points.map(\.x).max() ?? 0
-        let horizontalDist = Float(maxX - minX)
+        let center = CGPoint(
+            x: points.map(\.x).reduce(0, +) / CGFloat(points.count),
+            y: points.map(\.y).reduce(0, +) / CGFloat(points.count)
+        )
+        let covariance = points.reduce((xx: CGFloat.zero, yy: CGFloat.zero, xy: CGFloat.zero)) { result, point in
+            let x = point.x - center.x
+            let y = point.y - center.y
+            return (result.xx + x * x, result.yy + y * y, result.xy + x * y)
+        }
+        let angle = 0.5 * atan2(2 * covariance.xy, covariance.xx - covariance.yy)
+        let major = CGPoint(x: cos(angle), y: sin(angle))
+        let minor = CGPoint(x: -major.y, y: major.x)
+        let majorRange = points.map { ($0.x - center.x) * major.x + ($0.y - center.y) * major.y }
+        let minorRange = points.map { ($0.x - center.x) * minor.x + ($0.y - center.y) * minor.y }
+        let horizontalDist = (majorRange.max() ?? 0) - (majorRange.min() ?? 0)
+        let verticalDist = (minorRange.max() ?? 0) - (minorRange.min() ?? 0)
         guard horizontalDist > 0.001 else { return 0.2 }
-
-        let meanY = points.map(\.y).reduce(0, +) / CGFloat(points.count)
-        let upperPts = points.filter { $0.y >= meanY }
-        let lowerPts = points.filter { $0.y < meanY }
-
-        guard !upperPts.isEmpty, !lowerPts.isEmpty else { return 0.2 }
-
-        let upperAvgY = Float(upperPts.map(\.y).reduce(0, +) / CGFloat(upperPts.count))
-        let lowerAvgY = Float(lowerPts.map(\.y).reduce(0, +) / CGFloat(lowerPts.count))
-
-        let verticalDist = upperAvgY - lowerAvgY
-        return verticalDist / horizontalDist
+        return Float(verticalDist / horizontalDist)
     }
 
     private static func earToBlinkValue(_ ear: Float, baseline: Float, glassesMode: Bool) -> Float {

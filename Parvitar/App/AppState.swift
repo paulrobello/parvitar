@@ -421,7 +421,7 @@ final class AppState {
         didSet { defaults.set(useTrackingStabilization, forKey: Keys.useTrackingStabilization) }
     }
 
-    /// Disable eye tracking and use periodic artificial blinks instead.
+    /// Replace tracked blinks with periodic artificial blinks.
     var useArtificialBlink: Bool = false {
         didSet { defaults.set(useArtificialBlink, forKey: Keys.useArtificialBlink) }
     }
@@ -495,7 +495,6 @@ final class AppState {
     }
 
     /// Eye smoothing (0.1–0.9, default 0.45).
-    /// Higher than base to reduce jitter from blink/gaze noise.
     var eyeSmoothing: Double = 0.45 {
         didSet { defaults.set(eyeSmoothing, forKey: Keys.eyeSmoothing) }
     }
@@ -523,8 +522,7 @@ final class AppState {
         didSet { defaults.set(proceduralPupilSmoothing, forKey: Keys.proceduralPupilSmoothing) }
     }
 
-    /// Global mouth vertical height offset (-0.5 to 0.5, default -0.1).
-    /// Used by Pixel and VRM renderers.
+    /// Mouth height adjustment on the bundled pixel avatar.
     var mouthHeightOffset: Double = -0.1 {
         didSet { defaults.set(mouthHeightOffset, forKey: Keys.mouthHeightOffset) }
     }

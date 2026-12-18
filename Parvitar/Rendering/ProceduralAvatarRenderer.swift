@@ -160,9 +160,6 @@ final class ProceduralAvatarRenderer: AvatarRenderer {
     /// Positive moves up, negative moves down.
     var mouthHeightOffset: CGFloat = -0.15
 
-    /// Expression sensitivity multiplier.
-    var expressionSensitivity: CGFloat = 1.5
-
     /// Hair style.
     var hairStyle: ProceduralHairStyle = .spikes
 
@@ -319,7 +316,13 @@ final class ProceduralAvatarRenderer: AvatarRenderer {
             return false
         }
 
-        handCalibrationSamples[point] = measured
+        // The targets are in screen space. Samples and the stored affine transform precede mirroring.
+        let target: ProceduralHandCalibrationPoint = switch point {
+        case .left where mirrorMode: .right
+        case .right where mirrorMode: .left
+        default: point
+        }
+        handCalibrationSamples[target] = measured
         recomputeHandCalibration()
         return true
     }

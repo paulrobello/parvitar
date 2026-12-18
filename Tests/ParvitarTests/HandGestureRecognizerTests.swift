@@ -52,6 +52,36 @@ final class HandGestureRecognizerTests: XCTestCase {
         XCTAssertFalse(gestures.contains(.thumbsUp))
     }
 
+    func testFoldedThumbDoesNotTriggerThumbsDown() {
+        let hand = makeHand(
+            thumbPose: .down,
+            thumbExtended: false,
+            fingerState: .init(index: false, middle: false, ring: false, little: false)
+        )
+
+        XCTAssertFalse(HandGestureRecognizer.gestures(for: hand).contains(.thumbsDown))
+    }
+
+    func testThumbsUpRequiresLittleFingerFolded() {
+        let hand = makeHand(
+            thumbPose: .up,
+            thumbExtended: true,
+            fingerState: .init(index: false, middle: false, ring: false, little: true)
+        )
+
+        XCTAssertFalse(HandGestureRecognizer.gestures(for: hand).contains(.thumbsUp))
+    }
+
+    func testThumbsDownRequiresLittleFingerFolded() {
+        let hand = makeHand(
+            thumbPose: .down,
+            thumbExtended: true,
+            fingerState: .init(index: false, middle: false, ring: false, little: true)
+        )
+
+        XCTAssertFalse(HandGestureRecognizer.gestures(for: hand).contains(.thumbsDown))
+    }
+
     func testPeaceGesture() {
         let hand = makeHand(
             thumbPose: .up,
@@ -111,6 +141,18 @@ final class HandGestureRecognizerTests: XCTestCase {
 
         let gestures = HandGestureRecognizer.gestures(for: hand)
         XCTAssertFalse(gestures.contains(.thumbsUp))
+    }
+
+    func testSparseHandDoesNotTreatMissingFingerAsFolded() {
+        var hand = makeHand(
+            thumbPose: .up,
+            thumbExtended: false,
+            fingerState: .init(index: true, middle: false, ring: false, little: false)
+        )
+        hand[.littlePIP] = .zero
+        hand.setConfidence(0.0, for: .littlePIP)
+
+        XCTAssertTrue(HandGestureRecognizer.gestures(for: hand).isEmpty)
     }
 
     private func makeHand(

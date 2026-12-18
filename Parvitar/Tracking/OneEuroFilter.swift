@@ -34,6 +34,10 @@ final class OneEuroFilter<T: OneEuroFilterable> {
     }
 
     func filter(_ value: T, timestamp: TimeInterval) -> T {
+        // Capture timestamps should be finite. Ignore malformed samples without
+        // poisoning the filter's timing state for all subsequent frames.
+        guard timestamp.isFinite else { return firstTime ? value : lastValue }
+
         if firstTime {
             firstTime = false
             lastValue = value
@@ -42,7 +46,15 @@ final class OneEuroFilter<T: OneEuroFilterable> {
         }
 
         let dt = Float(timestamp - lastTimestamp)
-        guard dt > 0 else { return lastValue }
+        guard dt.isFinite, dt > 0 else {
+            // A reordered frame must not leave the filter stuck behind its old
+            // timestamp. Preserve the filtered value and resume timing here.
+            if dt < 0 {
+                lastTimestamp = timestamp
+                lastDerivative = .zeroValue()
+            }
+            return lastValue
+        }
 
         // 1. Calculate and filter the derivative (velocity)
         let derivative = (value - lastValue).scaled(by: 1.0 / dt)
@@ -64,6 +76,7 @@ final class OneEuroFilter<T: OneEuroFilterable> {
     }
 
     private func alpha(dt: Float, cutoff: Float) -> Float {
+        guard dt.isFinite, dt > 0, cutoff.isFinite, cutoff > 0 else { return 1.0 }
         let tau = 1.0 / (2.0 * .pi * cutoff)
         return dt / (dt + tau)
     }

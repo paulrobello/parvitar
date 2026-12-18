@@ -78,6 +78,13 @@ final class AudioManager: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate
         }
 
         let output = AVCaptureAudioDataOutput()
+        output.audioSettings = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false
+        ]
         let queue = DispatchQueue(label: "dev.probello.parvitar.audio-analysis", qos: .userInteractive)
         output.setSampleBufferDelegate(self, queue: queue)
 
@@ -108,21 +115,22 @@ final class AudioManager: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate
 
     // MARK: - AVCaptureAudioDataOutputSampleBufferDelegate
 
-    nonisolated func captureOutput(_: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from _: AVCaptureConnection) {
+    nonisolated func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from _: AVCaptureConnection) {
         guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return }
 
         let length = CMBlockBufferGetDataLength(blockBuffer)
-        var data = [Float](repeating: 0, count: length / 4)
-        CMBlockBufferCopyDataBytes(blockBuffer, atOffset: 0, dataLength: length, destination: &data)
-
-        var sum: Float = 0
-        for i in 0 ..< data.count {
-            sum += data[i] * data[i]
+        guard length > 0, length.isMultiple(of: MemoryLayout<Float>.stride) else { return }
+        var data = [Float](repeating: 0, count: length / MemoryLayout<Float>.stride)
+        let status = data.withUnsafeMutableBytes { bytes in
+            CMBlockBufferCopyDataBytes(blockBuffer, atOffset: 0, dataLength: length, destination: bytes.baseAddress!)
         }
-
-        let rms = sqrt(sum / Float(max(1, data.count)))
+        guard status == noErr else { return }
+        let rms = sqrt(data.reduce(0) { $0 + $1 * $1 } / Float(data.count))
+        guard rms.isFinite else { return }
+        let source = ObjectIdentifier(output)
 
         Task { @MainActor in
+            guard let audioOutput, ObjectIdentifier(audioOutput) == source else { return }
             let normalized = min(1.0, rms * 10.0 * self.sensitivity)
             self.currentVolume += volumeSmoothing * (normalized - self.currentVolume)
         }

@@ -134,9 +134,12 @@ extension ProceduralAvatarRenderer {
     }
 
     func storeCalibrationSample(from data: BlendshapeData) {
-        guard data.isFaceDetected, let wrist = ProceduralAvatarHands.calibrationReferenceWrist(from: data) else { return }
         let bounds = data.faceBounds
-        guard bounds.z > 0.01, bounds.w > 0.01 else { return }
+        guard data.isFaceDetected, bounds.z > 0.01, bounds.w > 0.01,
+              let wrist = ProceduralAvatarHands.calibrationReferenceWrist(from: data) else {
+            recentWristSamples.removeAll(keepingCapacity: true)
+            return
+        }
 
         recentWristSamples.append(
             WristCalibrationSample(
@@ -156,15 +159,15 @@ extension ProceduralAvatarRenderer {
         let left = handCalibrationSamples[.left]
         let right = handCalibrationSamples[.right]
         if let left, let right {
-            let rawMinX = min(left.x, right.x)
-            let rawMaxX = max(left.x, right.x)
-            let dxRaw = rawMaxX - rawMinX
-            if dxRaw > 0.001 {
+            // Preserve the labels. Mirrored camera coordinates legitimately put the
+            // captured left point to the right of the captured right point.
+            let dxRaw = right.x - left.x
+            if abs(dxRaw) > 0.001 {
                 let targetLeft = ProceduralAvatarHands.targetCalibrationPosition(for: .left, radius: radius).x
                 let targetRight = ProceduralAvatarHands.targetCalibrationPosition(for: .right, radius: radius).x
                 calibration.scaleX = (targetRight - targetLeft) / dxRaw
-                let leftOffset = (targetLeft - rawMinX * calibration.scaleX) / radius
-                let rightOffset = (targetRight - rawMaxX * calibration.scaleX) / radius
+                let leftOffset = (targetLeft - left.x * calibration.scaleX) / radius
+                let rightOffset = (targetRight - right.x * calibration.scaleX) / radius
                 calibration.offsetX = (leftOffset + rightOffset) / 2.0
             }
         } else if let left {
@@ -195,7 +198,8 @@ extension ProceduralAvatarRenderer {
             calibration.offsetY = (targetChin - chin.y * calibration.scaleY) / radius
         }
 
-        calibration.scaleX = max(0.35, min(4.0, calibration.scaleX))
+        let scaleXSign: CGFloat = calibration.scaleX < 0 ? -1.0 : 1.0
+        calibration.scaleX = scaleXSign * max(0.35, min(4.0, abs(calibration.scaleX)))
         calibration.scaleY = max(0.35, min(2.2, calibration.scaleY))
         calibration.offsetX = max(-1.5, min(1.5, calibration.offsetX))
         calibration.offsetY = max(-1.5, min(1.5, calibration.offsetY))

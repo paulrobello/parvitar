@@ -8,7 +8,7 @@ import simd
 enum HandGestureRecognizer {
     /// Returns all gestures recognized from the given hand data.
     static func gestures(for hand: HandData) -> Set<HandGesture> {
-        guard hand.isDetected else { return [] }
+        guard hasCompleteGesturePose(hand) else { return [] }
 
         let states = fingerStates(for: hand)
         var gestures: Set<HandGesture> = []
@@ -19,15 +19,16 @@ enum HandGestureRecognizer {
         let ringExtended = states[.ring] ?? false
         let littleExtended = states[.little] ?? false
         let thumbDirection = thumbDirection(for: hand)
-        let thumbVisible = hand[.thumbTip] != .zero && hand.confidence(for: .thumbTip) >= 0.25
-
+        // A downward thumb can be nearer the wrist than its interphalangeal joint.
+        let thumbSpan = simd_distance(hand[.thumbTip], hand[.thumbCMC])
+        let palmSpan = simd_distance(hand[.middleMCP], hand[.wrist])
         // Thumbs-up: thumb extended upward, most other fingers folded.
-        if thumbExtended, thumbDirection == .up, !indexExtended, !middleExtended, !ringExtended {
+        if thumbExtended, thumbDirection == .up, !indexExtended, !middleExtended, !ringExtended, !littleExtended {
             gestures.insert(.thumbsUp)
         }
 
         // Thumbs-down: thumb extended downward, most other fingers folded.
-        if thumbExtended || thumbVisible, thumbDirection == .down, !indexExtended, !middleExtended, !ringExtended {
+        if thumbSpan > palmSpan * 0.8, thumbDirection == .down, !indexExtended, !middleExtended, !ringExtended, !littleExtended {
             gestures.insert(.thumbsDown)
         }
 
@@ -57,6 +58,19 @@ enum HandGestureRecognizer {
         }
 
         return gestures
+    }
+
+    private static let required: [HandJoint] = [
+        .wrist, .thumbTip, .thumbIP, .thumbCMC,
+        .indexTip, .indexPIP, .indexMCP,
+        .middleTip, .middlePIP, .middleMCP,
+        .ringTip, .ringPIP, .ringMCP,
+        .littleTip, .littlePIP, .littleMCP
+    ]
+    private static func hasCompleteGesturePose(_ hand: HandData) -> Bool {
+        hand.isDetected && required.allSatisfy { joint in
+            hand[joint] != .zero && hand.confidence(for: joint) >= 0.25
+        }
     }
 
     // MARK: - Finger State

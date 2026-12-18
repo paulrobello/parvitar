@@ -36,6 +36,13 @@ extension PipelineManager {
         }
         logger.info("Starting pipeline — mockTracker=\(appState.useMockTracker), mockRenderer=\(appState.useMockRenderer)")
         resetTrackingStabilizationState()
+        resetArtificialBlink()
+        activeState = appState
+        appState.latestBlendshapes = .empty
+        appState.isFaceDetected = false
+        if let preferred = appState.selectedCameraID, preferred != cameraManager.selectedCamera?.uniqueID {
+            cameraManager.selectCamera(uniqueID: preferred)
+        }
 
         let session = UUID()
         sessionID = session
@@ -46,87 +53,31 @@ extension PipelineManager {
             mock.onTrackingUpdate = { [weak self, weak appState] data in
                 Task { @MainActor in
                     guard let self, let appState, self.sessionID == session else { return }
-                    var processedData = self.applyTrackingStabilization(to: data, appState: appState)
-                    self.applyGlobalBlinks(to: &processedData, appState: appState)
-
-                    appState.latestBlendshapes = processedData
-                    appState.isFaceDetected = processedData.isFaceDetected
+                    self.acceptTracking(data, appState: appState)
                 }
             }
             try? mock.start()
             tracker = mock
         } else {
             let vision = VisionTracker()
-            vision.glassesMode = appState.useGlassesMode
-            vision.useSymmetricBlink = appState.useSymmetricBlink
-            vision.smoothingAmount = Float(appState.smoothingAmount)
-            vision.eyeSmoothing = Float(appState.eyeSmoothing)
-            vision.mouthSmoothing = Float(appState.mouthSmoothing)
-            vision.handSmoothing = Float(appState.handSmoothing)
-            vision.expressionSensitivity = Float(appState.expressionSensitivity)
+            vision.tuning.glassesMode = appState.useGlassesMode
+            vision.tuning.useSymmetricBlink = appState.useSymmetricBlink
+            vision.tuning.smoothingAmount = Float(appState.smoothingAmount)
+            vision.tuning.eyeSmoothing = Float(appState.eyeSmoothing)
+            vision.tuning.mouthSmoothing = Float(appState.mouthSmoothing)
+            vision.tuning.handSmoothing = Float(appState.handSmoothing)
+            vision.tuning.expressionSensitivity = Float(appState.expressionSensitivity)
             vision.isHandTrackingEnabled = appState.isHandTrackingEnabled
             try? vision.start()
             tracker = vision
         }
 
-        // Set up renderer based on selected type
-        switch appState.rendererType {
-        case .mock:
-            renderer = MockRenderer()
+        configureRenderer(appState: appState)
 
-        case .vrm:
-            let vrmRenderer = VRMAvatarRenderer()
-            vrmRenderer.mirrorMode = appState.useMirrorMode
-            vrmRenderer.headSensitivity = Float(appState.headSensitivity)
-            vrmRenderer.backgroundMode = appState.backgroundMode
-            vrmRenderer.backgroundColor = appState.backgroundColor
-            vrmRenderer.backgroundImageURL = appState.backgroundImageURL
-            vrmRenderer.cameraZoom = Float(appState.cameraZoom)
-            vrmRenderer.cameraOrbit = Float(appState.cameraOrbit * .pi / 180.0)
-            vrmRenderer.cameraHeightOffset = Float(appState.cameraHeightOffset)
-            renderer = vrmRenderer
-            // Use user-selected model or fall back to bundled default
-            let modelURL = appState.avatarModelURL
-                ?? Bundle.main.url(forResource: "default_avatar", withExtension: "vrm")
-            if let modelURL {
-                beginLoading(from: modelURL)
-            } else {
-                modelLoadError = "No avatar model found. Open the Avatar section and click Choose VRM File… (free models at hub.vroid.com), or pick another avatar style."
-                logger.warning("No avatar model found — VRM renderer will not produce frames until a model is loaded")
-            }
-
-        case .pixel:
-            let pixelRenderer = PixelAvatarRenderer()
-            pixelRenderer.mirrorMode = appState.useMirrorMode
-            pixelRenderer.headTiltSensitivity = Float(appState.pixelHeadTiltSensitivity)
-            pixelRenderer.eyeBlinkSensitivity = Float(appState.pixelEyeBlinkSensitivity)
-            pixelRenderer.mouthSensitivity = Float(appState.pixelMouthSensitivity)
-            pixelRenderer.eyeGazeSensitivity = Float(appState.pixelEyeGazeSensitivity)
-            pixelRenderer.expressionSensitivity = Float(appState.expressionSensitivity)
-            pixelRenderer.manualOverride = appState.pixelManualOverride
-            pixelRenderer.manualHeadTilt = appState.pixelManualHeadTilt
-            pixelRenderer.manualEyes = appState.pixelManualEyes
-            pixelRenderer.manualMouth = appState.pixelManualMouth
-            pixelRenderer.manualExpression = appState.pixelManualExpression
-            pixelRenderer.mouthHeightOffset = Float(appState.mouthHeightOffset)
-            pixelRenderer.cameraZoom = Float(appState.cameraZoom)
-            pixelRenderer.cameraHeightOffset = Float(appState.cameraHeightOffset)
-            pixelRenderer.backgroundMode = appState.backgroundMode
-            pixelRenderer.backgroundColor = appState.backgroundColor
-            pixelRenderer.backgroundImageURL = appState.backgroundImageURL
-            renderer = pixelRenderer
-
-            // Use user-selected sprite directory, bundled default, or repo fallback
-            let spriteURL = appState.spriteDirectoryURL
-                ?? Self.findDefaultSpriteDirectory()
-            beginLoading(from: spriteURL)
-
-        case .procedural:
-            let proceduralRenderer = ProceduralAvatarRenderer()
-            configureProceduralRenderer(proceduralRenderer, from: appState)
-            renderer = proceduralRenderer
-            isModelLoading = false
-            modelLoadError = nil
+        cameraManager.onStateChange = { [weak self] in
+            guard let self, sessionID == session else { return }
+            isCameraCapturing = cameraManager.isCapturing && !cameraManager.isInterrupted
+            if !isCameraCapturing { clearCameraTracking() }
         }
 
         // Set up camera frame callback
@@ -143,14 +94,11 @@ extension PipelineManager {
             }
 
             Task { @MainActor in
-                guard self.sessionID == session else { return }
+                guard self.sessionID == session, self.isCameraCapturing else { return }
                 self.latestCameraFrame = pixelBuffer
 
-                if var data = trackedData {
-                    data = self.applyTrackingStabilization(to: data, appState: appState)
-                    self.applyGlobalBlinks(to: &data, appState: appState)
-                    appState.latestBlendshapes = data
-                    appState.isFaceDetected = data.isFaceDetected
+                if let trackedData {
+                    self.acceptTracking(trackedData, appState: appState)
                 }
             }
         }
@@ -187,6 +135,73 @@ extension PipelineManager {
         let rendererName = String(describing: type(of: self.renderer))
         let trackerName = String(describing: type(of: self.tracker))
         logger.info("Pipeline started — renderer=\(rendererName), tracker=\(trackerName)")
+    }
+
+    func configureRenderer(appState: AppState) {
+        loadGeneration &+= 1
+        isModelLoading = false
+        modelLoadError = nil
+        renderer?.cleanup()
+        activeRendererType = appState.rendererType
+        // Set up renderer based on selected type
+        switch appState.rendererType {
+        case .mock:
+            renderer = MockRenderer()
+
+        case .vrm:
+            let vrmRenderer = VRMAvatarRenderer()
+            vrmRenderer.mirrorMode = appState.useMirrorMode
+            vrmRenderer.headSensitivity = Float(appState.headSensitivity)
+            vrmRenderer.backgroundMode = appState.backgroundMode
+            vrmRenderer.backgroundColor = appState.backgroundColor
+            vrmRenderer.backgroundImageURL = appState.backgroundImageURL
+            vrmRenderer.cameraZoom = Float(appState.cameraZoom)
+            vrmRenderer.cameraOrbit = Float(appState.cameraOrbit * .pi / 180.0)
+            vrmRenderer.cameraHeightOffset = Float(appState.cameraHeightOffset)
+            renderer = vrmRenderer
+            // Use user-selected model or fall back to bundled default
+            let modelURL = appState.avatarModelURL
+                ?? Bundle.main.url(forResource: "default_avatar", withExtension: "vrm")
+            if let modelURL {
+                beginLoading(from: modelURL)
+            } else {
+                modelLoadError = "No avatar model found. Open the Avatar section and click Choose VRM File… (free models at hub.vroid.com), or pick another avatar style."
+                logger.warning("No avatar model found — VRM renderer will not produce frames until a model is loaded")
+            }
+
+        case .pixel:
+            let pixelRenderer = PixelAvatarRenderer()
+            pixelRenderer.mirrorMode = appState.useMirrorMode
+            pixelRenderer.headTiltSensitivity = Float(appState.pixelHeadTiltSensitivity)
+            pixelRenderer.eyeBlinkSensitivity = Float(appState.pixelEyeBlinkSensitivity)
+            pixelRenderer.mouthSensitivity = Float(appState.pixelMouthSensitivity)
+            pixelRenderer.eyeGazeSensitivity = Float(appState.pixelEyeGazeSensitivity)
+            pixelRenderer.expressionSensitivity = 1
+            pixelRenderer.manualOverride = appState.pixelManualOverride
+            pixelRenderer.manualHeadTilt = appState.pixelManualHeadTilt
+            pixelRenderer.manualEyes = appState.pixelManualEyes
+            pixelRenderer.manualMouth = appState.pixelManualMouth
+            pixelRenderer.manualExpression = appState.pixelManualExpression
+            pixelRenderer.mouthHeightOffset = Float(appState.mouthHeightOffset)
+            pixelRenderer.cameraZoom = Float(appState.cameraZoom)
+            pixelRenderer.cameraHeightOffset = Float(appState.cameraHeightOffset)
+            pixelRenderer.backgroundMode = appState.backgroundMode
+            pixelRenderer.backgroundColor = appState.backgroundColor
+            pixelRenderer.backgroundImageURL = appState.backgroundImageURL
+            renderer = pixelRenderer
+
+            // Use user-selected sprite directory, bundled default, or repo fallback
+            let spriteURL = appState.spriteDirectoryURL
+                ?? Self.findDefaultSpriteDirectory()
+            beginLoading(from: spriteURL)
+
+        case .procedural:
+            let proceduralRenderer = ProceduralAvatarRenderer()
+            configureProceduralRenderer(proceduralRenderer, from: appState)
+            renderer = proceduralRenderer
+            isModelLoading = false
+            modelLoadError = nil
+        }
     }
 
     private func beginLoading(from url: URL) {
@@ -232,6 +247,10 @@ extension PipelineManager {
         logger.info("Stopping pipeline...")
 
         sessionID = nil
+        activeState?.isFaceDetected = false
+        activeState?.latestBlendshapes = .empty
+        activeState = nil
+        activeRendererType = nil
         loadGeneration &+= 1
         isModelLoading = false
         modelLoadError = nil
@@ -242,6 +261,7 @@ extension PipelineManager {
         audioManager.stop()
         cameraManager.stopCapture()
         cameraManager.onFrame = nil
+        cameraManager.onStateChange = nil
         latestCameraFrame = nil
         resetTrackingStabilizationState()
         fallbackPool = nil
@@ -273,11 +293,39 @@ extension PipelineManager {
         renderTimer = timer
     }
 
+    func clearCameraTracking() {
+        latestCameraFrame = nil
+        guard activeState?.useMockTracker == false else { return }
+        activeState?.latestBlendshapes = .empty
+        activeState?.isFaceDetected = false
+        resetTrackingStabilizationState()
+        visionTracker?.recalibrate()
+    }
+
+    func acceptTracking(_ data: BlendshapeData, appState: AppState) {
+        var frame = applyTrackingStabilization(to: data, appState: appState)
+        if !appState.isHandTrackingEnabled {
+            frame.leftHand = HandData()
+            frame.rightHand = HandData()
+            frame.gestures.removeAll()
+        }
+        appState.latestBlendshapes = frame
+        appState.isFaceDetected = frame.isFaceDetected
+    }
+
     func renderFrame(appState: AppState) {
         guard isRunning else { return }
 
-        // Re-apply blinks every frame to ensure artificial/symmetric blink
-        // works even if camera tracking is slow or if they were toggled.
+        if activeState != nil {
+            if appState.useMockTracker != (tracker is MockTracker) {
+                stop()
+                start(appState: appState)
+                return
+            }
+            if activeRendererType != appState.rendererType {
+                configureRenderer(appState: appState)
+            }
+        }
         var processedData = appState.latestBlendshapes
         applyGlobalBlinks(to: &processedData, appState: appState)
         applyAudioMouth(to: &processedData, appState: appState)
@@ -353,7 +401,7 @@ extension PipelineManager {
     // MARK: - Sprite Directory Resolution
 
     /// Finds the default sprite directory, checking multiple locations.
-    private static func findDefaultSpriteDirectory() -> URL {
+    static func findDefaultSpriteDirectory() -> URL {
         // 1. Bundled in DefaultSprites subdirectory
         if let url = Bundle.main.url(
             forResource: "base", withExtension: "png", subdirectory: "DefaultSprites"

@@ -247,6 +247,7 @@ struct MainWindow: View {
             if !appState.useMockTracker {
                 Button("Recalibrate") {
                     if let vision = pipeline.visionTracker {
+                        pipeline.resetTrackingStabilizationState()
                         vision.recalibrate()
                     }
                 }

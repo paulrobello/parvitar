@@ -19,6 +19,7 @@ final class CameraManager: NSObject, ObservableObject {
 
     private let captureSession = AVCaptureSession()
     private var videoOutput: AVCaptureVideoDataOutput?
+    private var captureRequested = false
     private let videoQueue = DispatchQueue(label: "dev.probello.parvitar.camera", qos: .userInteractive)
 
     /// Available physical cameras (excluding Parvitar).
@@ -83,6 +84,7 @@ final class CameraManager: NSObject, ObservableObject {
 
     /// Starts capturing from the selected camera.
     func startCapture() throws {
+        captureRequested = true
         guard let camera = selectedCamera else {
             throw CameraError.noCameraSelected
         }
@@ -94,8 +96,13 @@ final class CameraManager: NSObject, ObservableObject {
             captureSession.removeInput(input)
         }
 
-        // Add camera input
-        let input = try AVCaptureDeviceInput(device: camera)
+        let input: AVCaptureDeviceInput
+        do {
+            input = try AVCaptureDeviceInput(device: camera)
+        } catch {
+            captureSession.commitConfiguration()
+            throw error
+        }
         guard captureSession.canAddInput(input) else {
             captureSession.commitConfiguration()
             throw CameraError.cannotAddInput
@@ -133,6 +140,8 @@ final class CameraManager: NSObject, ObservableObject {
 
     /// Stops camera capture.
     func stopCapture() {
+        captureRequested = false
+        isInterrupted = false
         if let camera = selectedCamera,
            camera.hasTorch,
            camera.isTorchActive,
@@ -156,10 +165,10 @@ final class CameraManager: NSObject, ObservableObject {
             logger.warning("Camera not found: \(uniqueID)")
             return
         }
+        let restart = captureRequested
+        if isCapturing { stopCapture() }
         selectedCamera = camera
-
-        if isCapturing {
-            stopCapture()
+        if restart {
             try? startCapture()
         } else {
             applyFillLightPreference()
@@ -297,6 +306,7 @@ final class CameraManager: NSObject, ObservableObject {
 
     /// Attempts to restart capture after a disruption.
     private func attemptRecovery() {
+        guard captureRequested else { return }
         guard selectedCamera != nil else {
             logger.info("No camera available for recovery")
             return

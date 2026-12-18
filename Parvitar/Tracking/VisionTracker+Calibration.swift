@@ -29,12 +29,12 @@ enum VisionTrackerCalibrationMapping {
         var calibration = state.calibration
 
         if let leftEye = landmarks.leftEye {
-            let ear = eyeAspectRatio(points: leftEye.normalizedPoints)
+            let ear = VisionTrackerBlendshapeMapping.eyeAspectRatio(points: leftEye.normalizedPoints)
             calibration.leftEyeOpenEAR += (ear - calibration.leftEyeOpenEAR) * weight
         }
 
         if let rightEye = landmarks.rightEye {
-            let ear = eyeAspectRatio(points: rightEye.normalizedPoints)
+            let ear = VisionTrackerBlendshapeMapping.eyeAspectRatio(points: rightEye.normalizedPoints)
             calibration.rightEyeOpenEAR += (ear - calibration.rightEyeOpenEAR) * weight
         }
 
@@ -57,22 +57,19 @@ enum VisionTrackerCalibrationMapping {
             calibration.innerBrowBaseline += (innerDist - calibration.innerBrowBaseline) * weight
         }
 
-        if let outerLips = landmarks.outerLips, let innerLips = landmarks.innerLips {
-            let outerPts = outerLips.normalizedPoints
-            let innerPts = innerLips.normalizedPoints
-
-            let mouthH = Float((outerPts.map(\.y).max() ?? 0) - (outerPts.map(\.y).min() ?? 0))
-            let mouthW = Float((outerPts.map(\.x).max() ?? 0) - (outerPts.map(\.x).min() ?? 0))
-            let innerGap = Float((innerPts.map(\.y).max() ?? 0) - (innerPts.map(\.y).min() ?? 0))
-
+        if let outerLips = landmarks.outerLips, let innerLips = landmarks.innerLips,
+           let mouth = VisionTrackerBlendshapeMapping.mouthGeometry(outer: outerLips.normalizedPoints, inner: innerLips.normalizedPoints) {
+            let mouthH = mouth.height
+            let mouthW = mouth.width
+            let innerGap = mouth.gap
             if mouthH > 0.001 {
                 calibration.mouthNeutralRatio += (mouthW / mouthH - calibration.mouthNeutralRatio) * weight
             }
             calibration.mouthNeutralWidth += (mouthW - calibration.mouthNeutralWidth) * weight
             calibration.mouthClosedGap += (innerGap - calibration.mouthClosedGap) * weight
 
-            let upperLipY = Float(outerPts.map(\.y).max() ?? 0)
-            let lowerLipY = Float(outerPts.map(\.y).min() ?? 0)
+            let upperLipY = Float(mouth.center.y) + mouthH / 2
+            let lowerLipY = Float(mouth.center.y) - mouthH / 2
             calibration.upperLipBaseline += (upperLipY - calibration.upperLipBaseline) * weight
             calibration.lowerLipBaseline += (lowerLipY - calibration.lowerLipBaseline) * weight
         }
@@ -128,26 +125,6 @@ enum VisionTrackerCalibrationMapping {
 
         state.calibration = calibration
         return UpdateResult(completedFrame: state.calibrationFrameCount == frameTarget)
-    }
-
-    private static func eyeAspectRatio(points: [CGPoint]) -> Float {
-        guard points.count >= 6 else { return 0.2 }
-
-        let minX = points.map(\.x).min() ?? 0
-        let maxX = points.map(\.x).max() ?? 0
-        let horizontalDist = Float(maxX - minX)
-        guard horizontalDist > 0.001 else { return 0.2 }
-
-        let meanY = points.map(\.y).reduce(0, +) / CGFloat(points.count)
-        let upperPts = points.filter { $0.y >= meanY }
-        let lowerPts = points.filter { $0.y < meanY }
-
-        guard !upperPts.isEmpty, !lowerPts.isEmpty else { return 0.2 }
-
-        let upperAvgY = Float(upperPts.map(\.y).reduce(0, +) / CGFloat(upperPts.count))
-        let lowerAvgY = Float(lowerPts.map(\.y).reduce(0, +) / CGFloat(lowerPts.count))
-        let verticalDist = upperAvgY - lowerAvgY
-        return verticalDist / horizontalDist
     }
 
     private static func averageX(_ points: [CGPoint]) -> CGFloat {

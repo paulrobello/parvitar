@@ -5,6 +5,35 @@
 import XCTest
 
 final class ProceduralAvatarRendererTests: XCTestCase {
+    @MainActor
+    func testHandCalibrationPreservesMirroredLeftRightOrdering() {
+        let renderer = ProceduralAvatarRenderer(width: 640, height: 480)
+        renderer.currentFaceRadius = 100
+        renderer.handCalibrationSamples[.left] = CGPoint(x: 120, y: 0)
+        renderer.handCalibrationSamples[.right] = CGPoint(x: -120, y: 0)
+
+        renderer.recomputeHandCalibration()
+
+        XCTAssertEqual(renderer.handCalibration.scaleX, -1, accuracy: 0.001)
+        XCTAssertEqual(renderer.handCalibration.offsetX, 0, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testCalibrationRejectsWristAfterTrackingLoss() {
+        let renderer = ProceduralAvatarRenderer(width: 640, height: 480)
+        renderer.currentFaceRadius = 100
+        var frame = BlendshapeData.empty
+        frame.isFaceDetected = true
+        frame.faceBounds = SIMD4(0.3, 0.3, 0.4, 0.4)
+        frame.leftHand.isDetected = true
+        frame.leftHand[.wrist] = SIMD2(0.3, 0.5)
+        renderer.updateBlendshapes(frame)
+        XCTAssertTrue(renderer.captureHandCalibrationPoint(.left))
+        frame.leftHand = HandData()
+        renderer.updateBlendshapes(frame)
+        XCTAssertFalse(renderer.captureHandCalibrationPoint(.right))
+    }
+
     func testEyeOpennessFromBlinkClampsToUnitInterval() {
         XCTAssertEqual(ProceduralAvatarRenderer.eyeOpenness(fromBlink: -0.25), 1.0, accuracy: 0.0001)
         XCTAssertEqual(ProceduralAvatarRenderer.eyeOpenness(fromBlink: 0.0), 1.0, accuracy: 0.0001)

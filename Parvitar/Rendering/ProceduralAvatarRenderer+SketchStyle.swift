@@ -17,9 +17,9 @@ extension ProceduralAvatarRenderer {
         let yaw = CGFloat(currentData.headRotation.y)
         let translation = currentData.headTranslation
 
-        let mouthOpen = CGFloat(currentData[.jawOpen]) * expressionSensitivity
-        let smileLeft = CGFloat(currentData[.mouthSmileLeft]) * expressionSensitivity
-        let smileRight = CGFloat(currentData[.mouthSmileRight]) * expressionSensitivity
+        let mouthOpen = CGFloat(currentData[.jawOpen])
+        let smileLeft = CGFloat(currentData[.mouthSmileLeft])
+        let smileRight = CGFloat(currentData[.mouthSmileRight])
         let eyeBlinkLeft = CGFloat(currentData[.eyeBlinkLeft])
         let eyeBlinkRight = CGFloat(currentData[.eyeBlinkRight])
 
@@ -32,10 +32,7 @@ extension ProceduralAvatarRenderer {
         context.saveGState()
 
         // Apply head rotation (roll) and camera transforms
-        var translationX = CGFloat(translation.x) * size.width * 0.24
-        if mirrorMode {
-            translationX = -translationX
-        }
+        let translationX = CGFloat(translation.x) * size.width * 0.24
         let translationY = CGFloat(translation.y) * size.height * 0.18
         let depthScale = max(0.82, min(1.2, 1.0 - CGFloat(translation.z) * 0.28))
 

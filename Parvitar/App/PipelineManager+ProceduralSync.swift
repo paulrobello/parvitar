@@ -293,7 +293,6 @@ extension PipelineManager {
         proceduralRenderer.mouthSizeMultiplier = CGFloat(appState.proceduralMouthSize)
         proceduralRenderer.mouthWidthMultiplier = CGFloat(appState.proceduralMouthWidth)
         proceduralRenderer.mouthHeightOffset = CGFloat(appState.proceduralMouthHeight)
-        proceduralRenderer.expressionSensitivity = CGFloat(appState.expressionSensitivity)
         proceduralRenderer.hairStyle = appState.proceduralHairStyle
         proceduralRenderer.fillSpikeHair = appState.proceduralFillSpikeHair
         proceduralRenderer.cameraZoom = CGFloat(appState.cameraZoom)

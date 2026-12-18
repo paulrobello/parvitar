@@ -48,18 +48,25 @@ extension PipelineManager {
     /// Updates glasses mode on the active Vision tracker.
     func setGlassesMode(_ enabled: Bool) {
         withVisionTracker { vision in
-            vision.glassesMode = enabled
+            vision.tuning.glassesMode = enabled
         }
     }
 
     /// Updates hand tracking on the active tracker.
     func setHandTrackingEnabled(_ enabled: Bool) {
         tracker?.isHandTrackingEnabled = enabled
+        if !enabled, let activeState {
+            activeState.latestBlendshapes.leftHand = HandData()
+            activeState.latestBlendshapes.rightHand = HandData()
+            activeState.latestBlendshapes.gestures.removeAll()
+        }
     }
 
     /// Selects the active camera source and recalibrates tracking for the new optical profile.
     func setCameraSource(_ uniqueID: String, appState: AppState) {
+        resetTrackingStabilizationState()
         cameraManager.selectCamera(uniqueID: uniqueID)
+        isCameraCapturing = cameraManager.isCapturing
         appState.selectedCameraID = uniqueID
         setCameraFillLight(appState.useCameraFillLight, appState: appState)
         withVisionTracker { vision in
@@ -81,13 +88,11 @@ extension PipelineManager {
         }
     }
 
-    /// Updates expression sensitivity on the active tracker and pixel renderer.
+    /// Updates expression sensitivity on the active tracker.
     func setExpressionSensitivity(_ value: Double) {
         withVisionTracker { vision in
-            vision.expressionSensitivity = Float(value)
+            vision.tuning.expressionSensitivity = Float(value)
         }
-        updatePixelRenderer(\.expressionSensitivity, with: Float(value))
-        updateProceduralRenderer(\.expressionSensitivity, with: CGFloat(value))
     }
 
     /// Updates pixel renderer head tilt sensitivity.
@@ -138,41 +143,41 @@ extension PipelineManager {
     /// Updates smoothing amount on the active Vision tracker.
     func setSmoothingAmount(_ value: Double) {
         withVisionTracker { vision in
-            vision.smoothingAmount = Float(value)
+            vision.tuning.smoothingAmount = Float(value)
         }
     }
 
     /// Updates eye smoothing on the active Vision tracker.
     func setEyeSmoothing(_ value: Double) {
         withVisionTracker { vision in
-            vision.eyeSmoothing = Float(value)
+            vision.tuning.eyeSmoothing = Float(value)
         }
     }
 
     /// Updates mouth smoothing on the active Vision tracker.
     func setMouthSmoothing(_ value: Double) {
         withVisionTracker { vision in
-            vision.mouthSmoothing = Float(value)
+            vision.tuning.mouthSmoothing = Float(value)
         }
     }
 
     /// Updates hand smoothing on the active Vision tracker.
     func setHandSmoothing(_ value: Double) {
         withVisionTracker { vision in
-            vision.handSmoothing = Float(value)
+            vision.tuning.handSmoothing = Float(value)
         }
     }
 
     /// Updates symmetric blink.
     func setSymmetricBlink(_ enabled: Bool) {
         withVisionTracker { vision in
-            vision.useSymmetricBlink = enabled
+            vision.tuning.useSymmetricBlink = enabled
         }
     }
 
     /// Updates artificial blink.
     func setArtificialBlink(_: Bool) {
-        // Handled globally in onFrame/mock update
+        resetArtificialBlink()
     }
 
     /// Updates tracking stabilization mode.
@@ -182,11 +187,8 @@ extension PipelineManager {
         }
     }
 
-    /// Updates global mouth height offset.
     func setMouthHeightOffset(_ value: Double) {
         updatePixelRenderer(\.mouthHeightOffset, with: Float(value))
-        // VRM doesn't currently support easy vertical mouth shift without skeleton modification,
-        // but we keep the method for consistency and future expansion.
     }
 
     /// Updates whether local preview should use direct physical camera passthrough.
@@ -300,11 +302,12 @@ extension PipelineManager {
         }
     }
 
-    /// Resets camera to default position on the active VRM renderer.
     func resetCamera() {
-        withVRMRenderer { vrmRenderer in
-            vrmRenderer.resetCamera()
-        }
+        withVRMRenderer { $0.resetCamera() }
+        updatePixelRenderer(\.cameraZoom, with: 1.2)
+        updatePixelRenderer(\.cameraHeightOffset, with: 0)
+        updateProceduralRenderer(\.cameraZoom, with: 1.2)
+        updateProceduralRenderer(\.cameraHeightOffset, with: 0)
     }
 
     /// Triggers an emote on the active VRM renderer.
