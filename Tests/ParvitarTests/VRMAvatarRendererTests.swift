@@ -11,6 +11,21 @@ import XCTest
 
 @MainActor
 final class VRMAvatarRendererTests: XCTestCase {
+    func testAudioAndAutomaticBlinkAnimateWithoutFaceLock() {
+        let renderer = VRMAvatarRenderer()
+        var data = BlendshapeData.empty
+        XCTAssertEqual(renderer.expressionWeights(from: data)[.preset(.neutral)], 1)
+        data[.jawOpen] = 0.75
+        data[.eyeBlinkLeft] = 0.5
+        data[.eyeBlinkRight] = 0.5
+        data.gestures = [.thumbsUp]
+        let weights = renderer.expressionWeights(from: data)
+        XCTAssertEqual(weights[.preset(.aa)], 0.75)
+        XCTAssertEqual(weights[.preset(.blink)], 0.5)
+        XCTAssertEqual(weights[.preset(.happy)], 0.95)
+        XCTAssertEqual(weights[.preset(.neutral)], 0)
+    }
+
     /// Excluded from CI via -skip-testing (ci.yml): hosted-CI VMs expose a
     /// paravirtualized GPU where RealityKit's ARView render path returns a nil
     /// frame, and env vars do not reach the test host to gate it in here. Runs

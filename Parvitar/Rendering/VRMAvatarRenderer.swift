@@ -682,7 +682,7 @@ final class VRMAvatarRenderer: AvatarRenderer {
 
     /// Resets camera to default position.
     func resetCamera() {
-        cameraZoom = 1.0
+        cameraZoom = 1.2
         cameraOrbit = 0.0
         cameraHeightOffset = 0.0
         updateCamera()
@@ -720,12 +720,15 @@ final class VRMAvatarRenderer: AvatarRenderer {
     /// VRM presets are coarser than ARKit — we combine multiple ARKit shapes
     /// into each VRM preset for natural-looking expressions.
     private func applyBlendshapes(to node: VRMEntity, from data: BlendshapeData) {
-        guard let instance = node.instance else { return }
+        node.instance?.setExpressions(expressionWeights(from: data))
+    }
+
+    func expressionWeights(from data: BlendshapeData) -> [ExpressionKey: Float] {
         var weights: [ExpressionKey: Float] = [:]
         for preset in ExpressionPreset.allCases {
             weights[.preset(preset)] = 0
         }
-        if data.isFaceDetected {
+        if data.isFaceDetected || data[.jawOpen] > 0 || data[.eyeBlinkLeft] > 0 || data[.eyeBlinkRight] > 0 {
             applyTrackedExpressions(from: data, to: &weights)
         } else {
             weights[.preset(.neutral)] = 1
@@ -734,10 +737,8 @@ final class VRMAvatarRenderer: AvatarRenderer {
         for (preset, intensity) in activeEmotes {
             weights[.preset(preset)] = intensity
         }
-        if data.isFaceDetected {
-            applyGestureOverrides(to: &weights, gestures: data.gestures)
-        }
-        instance.setExpressions(weights)
+        applyGestureOverrides(to: &weights, gestures: data.gestures)
+        return weights
     }
 
     private func applyTrackedExpressions(from data: BlendshapeData, to weights: inout [ExpressionKey: Float]) {

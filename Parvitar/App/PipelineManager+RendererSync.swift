@@ -226,7 +226,6 @@ extension PipelineManager {
         }
         withPixelRenderer { pixelRenderer in
             pixelRenderer.backgroundMode = mode
-            pixelRenderer.updateBackground()
         }
         withProceduralRenderer { proceduralRenderer in
             proceduralRenderer.backgroundMode = mode
@@ -242,7 +241,6 @@ extension PipelineManager {
         }
         withPixelRenderer { pixelRenderer in
             pixelRenderer.backgroundColor = color
-            pixelRenderer.updateBackground()
         }
         withProceduralRenderer { proceduralRenderer in
             proceduralRenderer.backgroundColor = color
@@ -258,7 +256,6 @@ extension PipelineManager {
         }
         withPixelRenderer { pixelRenderer in
             pixelRenderer.backgroundImageURL = url
-            pixelRenderer.updateBackground()
         }
         withProceduralRenderer { proceduralRenderer in
             proceduralRenderer.backgroundImageURL = url

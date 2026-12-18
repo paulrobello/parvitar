@@ -11,7 +11,7 @@ Parvitar is a macOS virtual camera app that tracks your face through the webcam 
 
 | VRM 3D | Pixel 2D | Procedural |
 | --- | --- | --- |
-| ![VRM 3D avatar rendered with RealityKit](docs/screenshots/vrm-3d.png) | ![Pixel 2D avatar from full-image sprite swap](docs/screenshots/pixel-2d.png) | ![Procedural Core Graphics avatar with hand tracking](docs/screenshots/procedural.png) |
+| ![VRM 3D avatar rendered with RealityKit](docs/screenshots/vrm-3d.png) | ![Pixel 2D portrait with live gestures](docs/screenshots/pixel-2d.png) | ![Procedural Core Graphics avatar with hand tracking](docs/screenshots/procedural.png) |
 
 ## Table of Contents
 
@@ -39,10 +39,10 @@ The project targets macOS 15.0+, is built with Swift 6.0 and SwiftUI, and uses X
 - **Face tracking:** 52 ARKit-compatible blendshape coefficients derived from Vision face landmarks, with smoothing and calibration.
 - **Three avatar styles plus a test pattern:**
   - **VRM 3D:** VRM 0.x and 1.0 models rendered with RealityKit, with mirror mode (enabled by default) and two-bone arm IK for hand poses. A bundled default avatar works out of the box; add your own VRM (free models at [VRoid Hub](https://hub.vroid.com)) from the Avatar section.
-  - **Pixel 2D:** full-image sprite swap from variant sprites (eyes, mouth, expressions, head tilt) with no compositing, avoiding sprite seam artifacts.
+  - **Pixel 2D:** the bundled portrait combines head turns, tilt, gaze, independent blinks, speech and two tracked hands over your chosen background. Turn off **Symmetric Blink** to wink. **Pixel Manual Control** lets you combine poses without moving in front of the camera. **Choose Sprite Folder** still accepts a custom `base.png` and optional full-image variants. **Use Default** restores the animated portrait immediately.
   - **Procedural:** a Core Graphics avatar with configurable style, hair, accessories, and optional drawn hands.
   - **Test Pattern:** an animated debug pattern for pipeline verification.
-- **Hand tracking:** per-hand joint positions (21 joints per hand), gesture recognition (thumbs up, thumbs down, peace, finger heart, point, open palm), and an arcade-style calibration flow.
+- **Hand tracking:** per-hand joint positions (21 joints per hand), gesture recognition (thumbs up, thumbs down, peace, finger heart, point, open palm), and a guided calibration flow for the procedural avatar.
 - **Audio-driven mouth:** microphone level drives jaw movement when the microphone is enabled.
 - **Emotes:** one-click VRM expression presets (joy, angry, sad, fun, blink, and vowel mouth shapes) plus manual eye, mouth, and head-tilt controls for the pixel avatar.
 - **Virtual camera output:** selectable output profiles and extension-side fallback (color bars or a chosen image) when avatar frames are unavailable.

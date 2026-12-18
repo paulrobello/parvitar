@@ -80,7 +80,8 @@ enum VisionTrackerGestureMapping {
     }
 
     static func updateGestures(_ data: inout BlendshapeData) {
-        data.gestures = HandGestureRecognizer.gestures(for: data.leftHand)
-            .union(HandGestureRecognizer.gestures(for: data.rightHand))
+        data.leftHand.gestures = HandGestureRecognizer.gestures(for: data.leftHand)
+        data.rightHand.gestures = HandGestureRecognizer.gestures(for: data.rightHand)
+        data.gestures = data.leftHand.gestures.union(data.rightHand.gestures)
     }
 }

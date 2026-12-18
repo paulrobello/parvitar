@@ -12,7 +12,7 @@ struct MainWindowCameraSection: View {
     var body: some View {
         @Bindable var state = appState
         Section(isExpanded: $isExpanded) {
-            HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 Picker(
                     "Source",
                     selection: Binding(
@@ -87,8 +87,7 @@ struct MainWindowTrackingSection: View {
         @Bindable var state = appState
         Section(isExpanded: $isExpanded) {
             let trackingColumns: [GridItem] = [
-                GridItem(.flexible(minimum: 140), spacing: 12, alignment: .leading),
-                GridItem(.flexible(minimum: 140), spacing: 12, alignment: .leading)
+                GridItem(.adaptive(minimum: 156), spacing: 12, alignment: .leading)
             ]
 
             LazyVGrid(columns: trackingColumns, alignment: .leading, spacing: 8) {
@@ -170,8 +169,7 @@ struct MainWindowRenderingSection: View {
                     Text(type.rawValue).tag(type)
                 }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            .pickerStyle(.menu)
 
             Toggle("Real Camera Passthrough", isOn: $state.useRealCameraPassthrough)
                 .onChange(of: appState.useRealCameraPassthrough) { _, newValue in

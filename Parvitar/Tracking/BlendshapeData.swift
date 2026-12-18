@@ -136,6 +136,9 @@ struct HandData: Sendable {
     /// Whether the hand was detected in this frame.
     var isDetected: Bool = false
 
+    /// Classified on the capture queue before gestures from both hands are combined.
+    var gestures: Set<HandGesture> = []
+
     /// Normalized joint positions (x, y) in range [0, 1].
     /// In Vision's coordinate system (origin bottom-left).
     var joints: [HandJoint: SIMD2<Float>] = [:]

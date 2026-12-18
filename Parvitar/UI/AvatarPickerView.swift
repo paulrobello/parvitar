@@ -188,7 +188,12 @@ struct AvatarPickerView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         loadError = nil
-        appState.spriteDirectoryURL = url
+        loadSprites(from: url)
+    }
+
+    private func loadSprites(from directory: URL?) {
+        appState.spriteDirectoryURL = directory
+        let url = directory ?? PipelineManager.findDefaultSpriteDirectory()
 
         if pipeline.isRunning {
             Task {
@@ -203,7 +208,6 @@ struct AvatarPickerView: View {
 
     private func useDefaultSprites() {
         loadError = nil
-        appState.spriteDirectoryURL = nil
-        // Pipeline will use default sprite directory on next restart
+        loadSprites(from: nil)
     }
 }

@@ -50,7 +50,7 @@ struct MainWindow: View {
     var body: some View {
         NavigationSplitView {
             sidebar
-                .frame(minWidth: 200)
+                .navigationSplitViewColumnWidth(min: 250, ideal: 285, max: 430)
         } detail: {
             VStack(spacing: 0) {
                 previewArea
@@ -140,7 +140,7 @@ struct MainWindow: View {
             }
             .listStyle(.sidebar)
             .onAppear {
-                if appState.autoStartPipeline, !pipeline.isRunning {
+                if appState.autoStartPipeline, !pipeline.isRunning, NSClassFromString("XCTestCase") == nil {
                     pipeline.start(appState: appState)
                     appState.isPipelineRunning = true
                 }

@@ -65,7 +65,9 @@ struct PixelTuningContent: View {
                     }
 
                 if appState.pixelManualOverride {
-                    Text("Bypasses real-time tracking and uses the values below.")
+                    Text(appState.spriteDirectoryURL == nil
+                        ? "Combine tilt, eyes, mouth, and expression. Tracking pauses for this avatar."
+                        : "Custom folders show one matching sprite at a time.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -80,7 +82,7 @@ struct PixelTuningContent: View {
 
                     Picker("Eyes", selection: $state.pixelManualEyes) {
                         ForEach(PixelManualEyes.allCases, id: \.self) { option in
-                            Text(option.rawValue).tag(option)
+                            Text(option == .neutral ? "Neutral" : option.rawValue).tag(option)
                         }
                     }
                     .onChange(of: appState.pixelManualEyes) { _, newValue in
@@ -89,7 +91,7 @@ struct PixelTuningContent: View {
 
                     Picker("Mouth", selection: $state.pixelManualMouth) {
                         ForEach(PixelManualMouth.allCases, id: \.self) { option in
-                            Text(option.rawValue).tag(option)
+                            Text(option == .neutral ? "Neutral" : option.rawValue).tag(option)
                         }
                     }
                     .onChange(of: appState.pixelManualMouth) { _, newValue in

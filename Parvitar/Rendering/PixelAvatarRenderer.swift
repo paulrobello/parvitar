@@ -5,7 +5,6 @@ import AppKit
 import CoreVideo
 import Foundation
 import ImageIO
-import os
 
 /// Errors specific to the pixel avatar renderer.
 enum PixelAvatarError: LocalizedError {
@@ -50,12 +49,7 @@ enum PixelManualExpression: String, CaseIterable, Sendable {
     case angry = "Angry"
 }
 
-/// Renders a 2D pixel art avatar using full-image swaps driven by face tracking data.
-///
-/// Instead of compositing eye/mouth regions (which causes seam artifacts with
-/// AI-generated sprites), the renderer selects the single best-matching variant
-/// image each frame based on the current blendshape state. Priority-based
-/// selection ensures the most visually important state wins.
+/// The bundled portrait has registered features. User folders retain full-sprite swaps.
 @MainActor
 final class PixelAvatarRenderer: AvatarRenderer {
     // MARK: - AvatarRenderer Protocol
@@ -80,9 +74,6 @@ final class PixelAvatarRenderer: AvatarRenderer {
 
     /// Mouth open sensitivity multiplier.
     var mouthSensitivity: Float = 0.5
-
-    /// Expression sensitivity multiplier (for surprised/angry).
-    var expressionSensitivity: Float = 1.5
 
     /// Mouth vertical height offset (-0.5 to 0.5).
     /// Positive moves up, negative moves down.
@@ -120,32 +111,16 @@ final class PixelAvatarRenderer: AvatarRenderer {
         didSet { loadBackgroundImage() }
     }
 
-    // MARK: - Sprite Assets (full images, no cropping)
-
     private var baseImage: CGImage?
-    private var eyesClosedImage: CGImage?
-    private var eyesHalfImage: CGImage?
-    private var eyesLeftImage: CGImage?
-    private var eyesRightImage: CGImage?
-    private var mouthOpenImage: CGImage?
-    private var mouthSmileImage: CGImage?
-    private var mouthSadImage: CGImage?
-    private var expressionSurprisedImage: CGImage?
-    private var expressionAngryImage: CGImage?
-    private var blinkTalkingImage: CGImage?
-    private var headTiltLeftImage: CGImage?
-    private var headTiltRightImage: CGImage?
+    private var portrait: PixelPortrait?
+    private var variants: [String: CGImage] = [:]
 
     // MARK: - State
 
     private var currentData = BlendshapeData.empty
+    private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     private var bufferPool: CVPixelBufferPool?
     private var backgroundCGImage: CGImage?
-
-    private let logger = Logger(
-        subsystem: ParvitarConstants.logSubsystem,
-        category: "PixelAvatarRenderer"
-    )
 
     // MARK: - Init
 
@@ -166,22 +141,33 @@ final class PixelAvatarRenderer: AvatarRenderer {
             url.deletingLastPathComponent()
         }
 
-        logger.info("Loading pixel sprites from: \(spriteDir.path)")
-
-        // Load base sprite (required)
-        baseImage = loadCGImage(from: spriteDir.appendingPathComponent("base.png"))
-        guard baseImage != nil else {
-            throw PixelAvatarError.missingBaseSprite
+        let accessing = spriteDir.startAccessingSecurityScopedResource()
+        defer { if accessing { spriteDir.stopAccessingSecurityScopedResource() } }
+        if let image = loadCGImage(from: spriteDir.appendingPathComponent("pixel_portrait.png")),
+           let hands = loadCGImage(from: spriteDir.appendingPathComponent("pixel_hands.png")),
+           let rig = PixelPortrait(base: image, hands: hands) {
+            baseImage = image
+            portrait = rig
+            variants.removeAll()
+        } else {
+            guard let base = loadCGImage(from: spriteDir.appendingPathComponent("base.png")) else {
+                throw PixelAvatarError.missingBaseSprite
+            }
+            baseImage = base
+            portrait = nil
+            variants.removeAll()
+            for name in [
+                "eyes_closed", "eyes_half", "eyes_left", "eyes_right", "mouth_open", "mouth_smile", "mouth_sad",
+                "expression_surprised", "expression_angry", "blink_talking", "head_tilt_left", "head_tilt_right"
+            ] {
+                variants[name] = loadCGImage(from: spriteDir.appendingPathComponent(name + ".png"))
+            }
         }
-
-        loadVariantImages(from: spriteDir)
-        let loaded = loadedVariantCount
-
+        if bufferPool == nil {
+            bufferPool = PixelBufferHelpers.createPool(width: Int32(outputSize.width), height: Int32(outputSize.height))
+            loadBackgroundImage()
+        }
         isReady = true
-        let hasTiltLeft = self.headTiltLeftImage != nil
-        let hasTiltRight = self.headTiltRightImage != nil
-        logger.info("Pixel avatar loaded — \(loaded) of 12 variants available")
-        logger.info("Pixel tilt variants loaded — left=\(hasTiltLeft), right=\(hasTiltRight)")
     }
 
     func updateBlendshapes(_ data: BlendshapeData) {
@@ -189,7 +175,8 @@ final class PixelAvatarRenderer: AvatarRenderer {
     }
 
     func renderFrame() -> CVPixelBuffer? {
-        guard isReady, let base = baseImage, let pool = bufferPool, let pixelBuffer = PixelBufferHelpers.createPixelBuffer(from: pool) else { return nil }
+        guard isReady, let base = baseImage, let pool = bufferPool,
+              let pixelBuffer = PixelBufferHelpers.createPixelBuffer(from: pool) else { return nil }
 
         let width = Int(outputSize.width)
         let height = Int(outputSize.height)
@@ -203,368 +190,83 @@ final class PixelAvatarRenderer: AvatarRenderer {
             height: height,
             bitsPerComponent: 8,
             bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer),
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                 | CGBitmapInfo.byteOrder32Little.rawValue
         ) else { return nil }
 
-        // 1. Draw background
         drawBackground(in: context, size: CGSize(width: width, height: height))
-
-        // 2. Calculate sprite placement (fit to frame height, center horizontally, apply zoom/offset)
-        let spriteAspect = CGFloat(base.width) / CGFloat(base.height)
-        let viewWidth = CGFloat(width)
-        let viewHeight = CGFloat(height)
-
-        let zoomedHeight = viewHeight * CGFloat(cameraZoom)
-        let zoomedWidth = zoomedHeight * spriteAspect
-
-        var translationX = CGFloat(currentData.headTranslation.x) * viewWidth * 0.22
-        if mirrorMode {
-            translationX = -translationX
-        }
-        let translationY = CGFloat(currentData.headTranslation.y) * viewHeight * 0.16
-        let depthZoom = max(0.85, min(1.2, 1.0 - CGFloat(currentData.headTranslation.z) * 0.25))
-
-        let adjustedWidth = zoomedWidth * depthZoom
-        let adjustedHeight = zoomedHeight * depthZoom
-
-        let offsetX = (viewWidth - adjustedWidth) / 2 + translationX
-        // Apply vertical offsets: mouthHeightOffset (alignment) + cameraHeightOffset (mouse interaction)
-        let offsetY = (viewHeight - adjustedHeight) / 2
-            + (CGFloat(mouthHeightOffset) + CGFloat(cameraHeightOffset)) * viewHeight
-            + translationY
-
-        let spriteRect = CGRect(x: offsetX, y: offsetY, width: adjustedWidth, height: adjustedHeight)
-
-        // 3. Select the best-matching variant image
-        let selectedImage: CGImage = if manualOverride {
-            manualImage(base: base)
-        } else {
-            selectImage(base: base)
-        }
-
-        // 4. Apply mirror transform if needed
-        context.saveGState()
-
+        context.interpolationQuality = .none
+        context.setShouldAntialias(false)
         if mirrorMode {
             context.translateBy(x: CGFloat(width), y: 0)
             context.scaleBy(x: -1, y: 1)
         }
 
-        // 5. Draw the selected sprite
-        context.draw(selectedImage, in: spriteRect)
-
-        context.restoreGState()
-
+        let data = manualOverride ? BlendshapeData.empty : currentData
+        let pose = PixelPose(renderer: self, data: data)
+        let translation = data.headTranslation
+        let zoom = CGFloat(cameraZoom) * max(0.85, min(1.2, 1 - CGFloat(translation.z) * 0.25))
+        let x = CGFloat(width) * (0.5 + CGFloat(translation.x) * 0.22)
+        let y = CGFloat(height) * (0.5 + CGFloat(cameraHeightOffset) + CGFloat(translation.y) * 0.16)
+        if let portrait {
+            let scale = CGFloat(height) * zoom / 72
+            context.translateBy(x: x.rounded(), y: y.rounded())
+            context.scaleBy(x: scale, y: -scale)
+            context.translateBy(x: -28.5, y: -30.5)
+            portrait.draw(in: context, pose: pose, data: data, mouthHeight: mouthHeightOffset)
+        } else {
+            let h = CGFloat(height) * zoom
+            let w = h * CGFloat(base.width) / CGFloat(base.height)
+            let rect = CGRect(x: x - w / 2, y: y - h / 2, width: w, height: h)
+            context.draw(customSprite(for: pose, data: data) ?? base, in: rect)
+        }
         return pixelBuffer
     }
 
     func cleanup() {
-        clearLoadedAssets()
+        baseImage = nil
+        portrait = nil
+        variants.removeAll()
+        currentData = .empty
         backgroundCGImage = nil
         bufferPool = nil
         isReady = false
-        logger.info("Pixel avatar renderer cleaned up")
     }
 
-    // MARK: - Asset Loading
+    private func customSprite(for pose: PixelPose, data: BlendshapeData) -> CGImage? {
+        if data.gestures.contains(.thumbsUp), let image = variants["mouth_smile"] { return image }
+        if data.gestures.contains(.peace), let image = variants["expression_surprised"] ?? variants["mouth_smile"] { return image }
+        if data.gestures.contains(.point), let image = variants["expression_angry"] { return image }
+        if data.gestures.contains(.openPalm), let image = variants["eyes_half"] { return image }
 
-    private func loadVariantImages(from spriteDir: URL) {
-        eyesClosedImage = loadVariantImage(named: "eyes_closed.png", from: spriteDir)
-        eyesHalfImage = loadVariantImage(named: "eyes_half.png", from: spriteDir)
-        eyesLeftImage = loadVariantImage(named: "eyes_left.png", from: spriteDir)
-        eyesRightImage = loadVariantImage(named: "eyes_right.png", from: spriteDir)
-        mouthOpenImage = loadVariantImage(named: "mouth_open.png", from: spriteDir)
-        mouthSmileImage = loadVariantImage(named: "mouth_smile.png", from: spriteDir)
-        mouthSadImage = loadVariantImage(named: "mouth_sad.png", from: spriteDir)
-        expressionSurprisedImage = loadVariantImage(named: "expression_surprised.png", from: spriteDir)
-        expressionAngryImage = loadVariantImage(named: "expression_angry.png", from: spriteDir)
-        blinkTalkingImage = loadVariantImage(named: "blink_talking.png", from: spriteDir)
-        headTiltLeftImage = loadVariantImage(named: "head_tilt_left.png", from: spriteDir)
-        headTiltRightImage = loadVariantImage(named: "head_tilt_right.png", from: spriteDir)
-    }
-
-    private func loadVariantImage(named fileName: String, from spriteDir: URL) -> CGImage? {
-        loadCGImage(from: spriteDir.appendingPathComponent(fileName))
-    }
-
-    private var loadedVariantCount: Int {
-        [
-            eyesClosedImage, eyesHalfImage, eyesLeftImage, eyesRightImage,
-            mouthOpenImage, mouthSmileImage, mouthSadImage,
-            expressionSurprisedImage, expressionAngryImage, blinkTalkingImage,
-            headTiltLeftImage, headTiltRightImage
-        ].compactMap(\.self).count
-    }
-
-    private func clearLoadedAssets() {
-        baseImage = nil
-        eyesClosedImage = nil
-        eyesHalfImage = nil
-        eyesLeftImage = nil
-        eyesRightImage = nil
-        mouthOpenImage = nil
-        mouthSmileImage = nil
-        mouthSadImage = nil
-        expressionSurprisedImage = nil
-        expressionAngryImage = nil
-        blinkTalkingImage = nil
-        headTiltLeftImage = nil
-        headTiltRightImage = nil
-    }
-
-    // MARK: - Manual Override
-
-    /// Returns the image corresponding to manual feature selections.
-    /// Priority is deterministic so mixed manual choices produce stable output.
-    private func manualImage(base: CGImage) -> CGImage {
-        // Combined state: blink while talking
-        if manualEyes == .closed, manualMouth == .open, let image = blinkTalkingImage {
-            return image
-        }
-
-        // Manual tilt takes priority to mirror live renderer behavior.
-        if let tiltImage = manualHeadTiltImage() {
-            return tiltImage
-        }
-
-        if let expressionImage = manualExpressionImage() {
-            return expressionImage
-        }
-
-        if let eyeImage = manualEyeImage() {
-            return eyeImage
-        }
-
-        if let mouthImage = manualMouthImage() {
-            return mouthImage
-        }
-
-        return base
-    }
-
-    private func manualHeadTiltImage() -> CGImage? {
-        switch manualHeadTilt {
-        case .neutral:
-            nil
-        case .left:
-            mirrorMode ? headTiltRightImage : headTiltLeftImage
-        case .right:
-            mirrorMode ? headTiltLeftImage : headTiltRightImage
-        }
-    }
-
-    private func manualExpressionImage() -> CGImage? {
-        switch manualExpression {
-        case .neutral:
-            nil
-        case .surprised:
-            expressionSurprisedImage
-        case .angry:
-            expressionAngryImage
-        }
-    }
-
-    private func manualEyeImage() -> CGImage? {
-        switch manualEyes {
-        case .neutral:
-            nil
-        case .closed:
-            eyesClosedImage
-        case .half:
-            eyesHalfImage
-        case .left:
-            mirrorMode ? eyesRightImage : eyesLeftImage
-        case .right:
-            mirrorMode ? eyesLeftImage : eyesRightImage
-        }
-    }
-
-    private func manualMouthImage() -> CGImage? {
-        switch manualMouth {
-        case .neutral:
-            nil
-        case .open:
-            mouthOpenImage
-        case .smile:
-            mouthSmileImage
-        case .sad:
-            mouthSadImage
-        }
-    }
-
-    // MARK: - Image Selection (Priority-Based)
-
-    /// Selects the single best-matching variant image based on current tracking state.
-    ///
-    /// Priority order ensures the most visually important expression wins:
-    /// 1. Combined states (blink + talking)
-    /// 2. Full expressions (surprised, angry)
-    /// 3. Head tilt (above expressions/mouth — tracker crosstalk causes false values during tilts)
-    /// 4. Eyes fully closed
-    /// 5. Full expressions (surprised, angry)
-    /// 6. Mouth open (talking)
-    /// 7. Eye half / gaze direction
-    /// 8. Mouth expressions (smile, sad)
-    /// 9. Base (neutral)
-    private func selectImage(base: CGImage) -> CGImage {
-        guard currentData.isFaceDetected else { return base }
-
-        if let gestureImage = gestureOverrideImage() {
-            return gestureImage
-        }
-
-        let eyeState = determineEyeState()
-        let mouthState = determineMouthState()
-
-        // Priority 1: Eyes closed + mouth open → blink while talking
-        if eyeState == .closed, mouthState == .open,
-           let img = blinkTalkingImage {
-            return img
-        }
-
-        // Priority 2: Eyes fully closed
-        if eyeState == .closed, let img = eyesClosedImage { return img }
-
-        // Priority 3: Head tilt (checked early — tracker crosstalk causes
-        //              false expressions and jaw-open during head tilts)
-        if let tilt = checkHeadTilt() { return tilt }
-
-        // Priority 4: Full expressions (surprised, angry)
-        if let expr = checkFullExpression() {
-            return expr
-        }
-
-        // Priority 5: Mouth open (talking)
-        if mouthState == .open, let img = mouthOpenImage { return img }
-
-        // Priority 6: Eye half-closed / gaze direction
-        if eyeState == .half, let img = eyesHalfImage { return img }
-        if eyeState == .left, let img = eyesLeftImage { return img }
-        if eyeState == .right, let img = eyesRightImage { return img }
-
-        // Priority 7: Mouth expressions
-        if mouthState == .smile, let img = mouthSmileImage { return img }
-        if mouthState == .sad, let img = mouthSadImage { return img }
-
-        return base
-    }
-
-    // MARK: - State Determination
-
-    private enum EyeState {
-        case base, closed, half, left, right
-    }
-
-    private enum MouthState {
-        case base, open, smile, sad
-    }
-
-    private func determineEyeState() -> EyeState {
-        guard currentData.isFaceDetected else { return .base }
-
-        let blinkSens = eyeBlinkSensitivity
-        let blinkAvg = (currentData[.eyeBlinkLeft] + currentData[.eyeBlinkRight]) / 2
-
-        // Blink takes priority over gaze
-        if blinkAvg * blinkSens > 0.20 { return .closed }
-        if blinkAvg * blinkSens > 0.15 { return .half }
-
-        // Gaze direction (uses separate gaze sensitivity)
-        let gazeSens = eyeGazeSensitivity
-        let lookLeft = max(currentData[.eyeLookOutLeft], currentData[.eyeLookInRight])
-        let lookRight = max(currentData[.eyeLookOutRight], currentData[.eyeLookInLeft])
-
-        if lookLeft * gazeSens > 0.25, lookLeft > lookRight { return .left }
-        if lookRight * gazeSens > 0.25, lookRight > lookLeft { return .right }
-
-        return .base
-    }
-
-    private func determineMouthState() -> MouthState {
-        guard currentData.isFaceDetected else { return .base }
-
-        let mouthSens = mouthSensitivity
-        let jawOpen = currentData[.jawOpen] * mouthSens
-        let smileAvg = (currentData[.mouthSmileLeft] + currentData[.mouthSmileRight]) / 2 * mouthSens
-        let frownAvg = (currentData[.mouthFrownLeft] + currentData[.mouthFrownRight]) / 2 * mouthSens
-
-        if jawOpen > 0.25 { return .open }
-        if smileAvg > 0.35 { return .smile }
-        if frownAvg > 0.35 { return .sad }
-
-        return .base
-    }
-
-    /// Checks for full-expression override (surprised, angry).
-    private func checkFullExpression() -> CGImage? {
-        let sensitivity = expressionSensitivity
-
-        let eyeWide = (currentData[.eyeWideLeft] + currentData[.eyeWideRight]) / 2
-        let browUp = currentData[.browInnerUp]
-        if (eyeWide + browUp) * sensitivity > 0.8, let img = expressionSurprisedImage {
-            return img
-        }
-
-        let browDown = (currentData[.browDownLeft] + currentData[.browDownRight]) / 2
-        if browDown * sensitivity > 0.5, let img = expressionAngryImage {
-            return img
-        }
-
+        let blink = max(pose.leftBlink, pose.rightBlink)
+        if blink > 0.58, pose.mouth == .open, let image = variants["blink_talking"] { return image }
+        if blink > 0.58, let image = variants["eyes_closed"] { return image }
+        if abs(pose.roll) > 0.08, let image = variants[pose.roll < 0 ? "head_tilt_left" : "head_tilt_right"] { return image }
+        if pose.expression == .surprised, let image = variants["expression_surprised"] { return image }
+        if pose.expression == .angry, let image = variants["expression_angry"] { return image }
+        if pose.mouth == .open, let image = variants["mouth_open"] { return image }
+        if blink > 0.2, let image = variants["eyes_half"] { return image }
+        if abs(pose.gaze) > 0.5, let image = variants[pose.gaze < 0 ? "eyes_left" : "eyes_right"] { return image }
+        if pose.mouth == .smile { return variants["mouth_smile"] }
+        if pose.mouth == .sad { return variants["mouth_sad"] }
         return nil
-    }
-
-    private func gestureOverrideImage() -> CGImage? {
-        let gestures = currentData.gestures
-
-        if gestures.contains(.thumbsUp), let img = mouthSmileImage {
-            return img
-        }
-        if gestures.contains(.peace), let img = expressionSurprisedImage ?? mouthSmileImage {
-            return img
-        }
-        if gestures.contains(.point), let img = expressionAngryImage {
-            return img
-        }
-        if gestures.contains(.openPalm), let img = eyesHalfImage {
-            return img
-        }
-        return nil
-    }
-
-    /// Checks if head roll is significant enough to use a tilt variant.
-    private func checkHeadTilt() -> CGImage? {
-        let roll = currentData.headRotation.z * headTiltSensitivity
-        let threshold: Float = 0.05
-
-        if mirrorMode {
-            if roll > threshold, let img = headTiltRightImage { return img }
-            if roll < -threshold, let img = headTiltLeftImage { return img }
-        } else {
-            if roll > threshold, let img = headTiltLeftImage { return img }
-            if roll < -threshold, let img = headTiltRightImage { return img }
-        }
-
-        return nil
-    }
-
-    /// Reloads background (call after changing backgroundMode/color/imageURL).
-    func updateBackground() {
-        // backgroundMode and backgroundColor are read directly in renderFrame.
-        // backgroundImageURL triggers loadBackgroundImage via didSet.
     }
 
     private func drawBackground(in context: CGContext, size: CGSize) {
         let rect = CGRect(origin: .zero, size: size)
 
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setBlendMode(.copy)
         switch backgroundMode {
         case .solidColor:
             context.setFillColor(backgroundColor.cgColor)
             context.fill(rect)
 
         case .greenScreen:
-            context.setFillColor(CGColor(red: 0, green: 1, blue: 0, alpha: 1))
+            context.setFillColor(red: 0, green: 1, blue: 0, alpha: 1)
             context.fill(rect)
 
         case .customImage:

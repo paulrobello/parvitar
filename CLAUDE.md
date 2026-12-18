@@ -27,7 +27,7 @@ make extension-reset         # Global reset of macOS extension state (use when s
 make validate-extension-layout  # Verify extension is in both legacy and macOS 26+ paths
 ```
 
-**Critical:** The Xcode project (`*.xcodeproj`) is generated from `project.yml` by XcodeGen and is gitignored. Always use `make build` (which runs `xcodegen generate` first) rather than building stale project files. After editing `project.yml`, run `make generate`. `xcodegen generate` prints `Unknown key "resources" in targets.Parvitar will be ignored` — expected; that key is dead, resources under `Parvitar/` are compiled via the `sources:` entry.
+**Critical:** The Xcode project (`*.xcodeproj`) is generated from `project.yml` by XcodeGen and is gitignored. Always use `make build` (which runs `xcodegen generate` first) rather than building stale project files. After editing `project.yml`, run `make generate`. XcodeGen discovers resources through `sources`. Only the registered portrait and hand sheet in `DefaultSprites` ship with the app. The full-size originals stay in the repository.
 
 ## Running & Testing the Extension
 
@@ -96,12 +96,14 @@ Large classes are split into `+Category` extension files (also `PipelineManager`
 ## SwiftUI macOS Gotchas
 
 - **Buttons inside `List` rows:** Must add an explicit button style (e.g. `.bordered`, as `AvatarPickerView` does) or the List row consumes clicks
-- **Sliders with `@Observable`:** Drag breaks because value changes trigger re-render. Use a wrapper component with `@State` local value, sync to model on `onEditingChanged` (see `Parvitar/UI/TuningSlider.swift`)
+- **Tracking sliders:** `TuningSlider` binds directly to `AppState`. Keep tuning controls outside the sidebar `List` so slider drags remain responsive.
 - **`.fileImporter` inside `List`:** Doesn't show the open panel. Use `NSOpenPanel` directly (as `AvatarPickerView`, `BackgroundPickerView`, `MainWindow+PresetActions` do)
 
 ## Pixel Renderer
 
-Uses full-image sprite swap (no compositing) to avoid AI sprite seam artifacts. One base sprite plus 12 variants (13 PNGs in `Parvitar/Resources/DefaultSprites/`). Selection is gesture overrides first, then priority order: blink+talk > eyes closed > head tilt > surprised/angry > mouth open > eye half/gaze > mouth smile/sad > base.
+The bundled renderer loads `pixel_portrait.png` and `pixel_hands.png` from `Parvitar/Resources/DefaultSprites/`. `PixelPose` resolves tracked and manual input. `PixelPortrait` draws head, face, body and hands in a 58×58 coordinate system with nearest-neighbor sampling. The mirror transform applies once to the avatar. The background stays fixed. Vision applies global expression sensitivity before rendering.
+
+The neutral sprite is a 58×58 point sample of `par-stardew-avatar.png`, with only the connected black backdrop cleared (3% flood-fill tolerance). The transparent six-pose hand sheet was generated with Higgsfield Nano Banana 3 from the same portrait and point-sampled to 96×64. Its 32×32 cells run left to right in two rows, with thumbs up, thumbs down and peace above heart, point and open palm. Custom folders retain the full-image `base.png` and optional variant convention.
 
 ## Procedural Renderer
 
@@ -128,6 +130,6 @@ Core Graphics avatar: draws a face + optional hands using `CGContext`. Appearanc
 - `@MainActor` on all UI and renderer classes
 - `@Observable` / `@Bindable` for app state (`AppState`, `PipelineManager`); legacy `ObservableObject` survives only on CMIO plumbing (`CameraManager`, `ExtensionBridge`, `SinkStreamManager`)
 - `os.Logger` with subsystem `dev.probello.parvitar`
-- Security-scoped bookmarks for sandbox file access (avatar model, sprite directory, background image)
+- The VRM model uses a security-scoped bookmark. The pixel sprite and background pickers keep session URLs.
 - SPDX license headers: `// SPDX-License-Identifier: MIT`
 - Output resolution: 1280×720 @ 30fps (configurable in `Shared/Constants.swift`)

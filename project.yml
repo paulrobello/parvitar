@@ -29,12 +29,10 @@ targets:
         excludes:
           - "**/*.entitlements"
           - "SupportFiles/**"
+          - "Resources/DefaultSprites/**"
+      - path: Parvitar/Resources/DefaultSprites/pixel_portrait.png
+      - path: Parvitar/Resources/DefaultSprites/pixel_hands.png
       - path: Shared
-    resources:
-      - path: Parvitar/Resources/Assets.xcassets
-      - path: Parvitar/Resources/default_avatar.png
-      - path: Parvitar/Resources/default_avatar.vrm
-      - path: par-stardew-avatar.png
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.probello.Parvitar

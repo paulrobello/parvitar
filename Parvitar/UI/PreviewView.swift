@@ -36,6 +36,7 @@ struct PreviewView: View {
             if let image = pipeline.previewImage {
                 Image(nsImage: image)
                     .resizable()
+                    .interpolation(appState.rendererType == .pixel && !appState.useRealCameraPassthrough ? .none : .medium)
                     .scaledToFit()
                     .allowsHitTesting(false)
             } else if pipeline.isRunning {
@@ -52,6 +53,7 @@ struct PreviewView: View {
             if appState.showHandTrackingOverlay, pipeline.previewImage != nil {
                 HandTrackingDebugOverlay(
                     data: appState.latestBlendshapes,
+                    mirrored: appState.useMirrorMode && !appState.useRealCameraPassthrough,
                     referenceImageSize: pipeline.previewImage?.size
                 )
                 .allowsHitTesting(false)
@@ -136,6 +138,7 @@ struct PreviewView: View {
 
 private struct HandTrackingDebugOverlay: View {
     let data: BlendshapeData
+    let mirrored: Bool
     let referenceImageSize: CGSize?
 
     private static let fingerChains: [[HandJoint]] = [
@@ -244,7 +247,7 @@ private struct HandTrackingDebugOverlay: View {
         let confidence = hand.confidence(for: joint)
         guard point != .zero, confidence > 0.1 else { return nil }
 
-        let x = drawRect.minX + CGFloat(point.x) * drawRect.width
+        let x = drawRect.minX + CGFloat(mirrored ? 1 - point.x : point.x) * drawRect.width
         let y = drawRect.maxY - CGFloat(point.y) * drawRect.height
         return CGPoint(x: x, y: y)
     }
@@ -279,7 +282,7 @@ private struct HandTrackingDebugOverlay: View {
             return .zero
         }
 
-        let x = drawRect.minX + CGFloat(bounds.x) * drawRect.width
+        let x = drawRect.minX + CGFloat(mirrored ? 1 - bounds.x - bounds.z : bounds.x) * drawRect.width
         let yTop = drawRect.maxY - CGFloat(bounds.y + bounds.w) * drawRect.height
         let width = CGFloat(bounds.z) * drawRect.width
         let height = CGFloat(bounds.w) * drawRect.height

@@ -176,7 +176,6 @@ extension PipelineManager {
             pixelRenderer.eyeBlinkSensitivity = Float(appState.pixelEyeBlinkSensitivity)
             pixelRenderer.mouthSensitivity = Float(appState.pixelMouthSensitivity)
             pixelRenderer.eyeGazeSensitivity = Float(appState.pixelEyeGazeSensitivity)
-            pixelRenderer.expressionSensitivity = 1
             pixelRenderer.manualOverride = appState.pixelManualOverride
             pixelRenderer.manualHeadTilt = appState.pixelManualHeadTilt
             pixelRenderer.manualEyes = appState.pixelManualEyes
@@ -327,6 +326,10 @@ extension PipelineManager {
             }
         }
         var processedData = appState.latestBlendshapes
+        if !processedData.isFaceDetected {
+            // Keep the held pose and live hands, but never latch a blink or jaw on tracking loss.
+            processedData.values = [:]
+        }
         applyGlobalBlinks(to: &processedData, appState: appState)
         applyAudioMouth(to: &processedData, appState: appState)
         renderer?.updateBlendshapes(processedData)
@@ -402,19 +405,12 @@ extension PipelineManager {
 
     /// Finds the default sprite directory, checking multiple locations.
     static func findDefaultSpriteDirectory() -> URL {
-        // 1. Bundled in DefaultSprites subdirectory
-        if let url = Bundle.main.url(
-            forResource: "base", withExtension: "png", subdirectory: "DefaultSprites"
-        ) {
-            return url.deletingLastPathComponent()
+        if let portrait = Bundle.main.url(forResource: "pixel_portrait", withExtension: "png", subdirectory: "DefaultSprites")
+            ?? Bundle.main.url(forResource: "pixel_portrait", withExtension: "png") {
+            return portrait.deletingLastPathComponent()
         }
 
-        // 2. Flat in bundle Resources (happens with /Applications copy)
-        if let url = Bundle.main.url(forResource: "base", withExtension: "png") {
-            return url.deletingLastPathComponent()
-        }
-
-        // 3. Development fallback: sprite-variants in repo root
+        // Development fallback for a checkout without packaged resources.
         let repoSprites = URL(
             fileURLWithPath: Bundle.main.bundlePath,
             isDirectory: true
