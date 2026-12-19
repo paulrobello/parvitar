@@ -38,7 +38,7 @@ The project targets macOS 15.0+, is built with Swift 6.0 and SwiftUI, and uses X
 
 - **Face tracking:** 52 ARKit-compatible blendshape coefficients derived from Vision face landmarks, with smoothing and calibration.
 - **Three avatar styles plus a test pattern:**
-  - **VRM 3D:** VRM 0.x and 1.0 models rendered with RealityKit, with mirror mode (enabled by default) and two-bone arm IK for hand poses. A bundled default avatar works out of the box; add your own VRM (free models at [VRoid Hub](https://hub.vroid.com)) from the Avatar section.
+  - **VRM 3D:** RealityKit renders VRM 0.x and 1.0 models with mirror mode enabled by default. The arms follow the tracked wrists within reach. The bundled avatar and other models with finger bones also follow palm turns, finger bends and spread. A single webcam can only estimate depth and wrist tilt. Add your own VRM from the Avatar section (free models at [VRoid Hub](https://hub.vroid.com)).
   - **Pixel 2D:** the bundled portrait combines head turns, tilt, gaze, independent blinks, speech and two tracked hands over your chosen background. Turn off **Symmetric Blink** to wink. **Pixel Manual Control** lets you combine poses without moving in front of the camera. **Choose Sprite Folder** still accepts a custom `base.png` and optional full-image variants. **Use Default** restores the animated portrait immediately.
   - **Procedural:** a Core Graphics avatar with configurable style, hair, accessories, and optional drawn hands.
   - **Test Pattern:** an animated debug pattern for pipeline verification.

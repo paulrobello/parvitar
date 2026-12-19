@@ -111,7 +111,7 @@ Core Graphics avatar: draws a face + optional hands using `CGContext`. Appearanc
 
 ## Hand Tracking & IK
 
-`VisionTracker+Capture.swift` configures Vision `VNDetectHumanHandPoseRequest` (21 joints per hand). `HandGestureRecognizer.swift` classifies poses (thumbsUp, thumbsDown, peace, heart, point, openPalm). `VRMHandIKMath` maps wrists relative to the face and shoulder midpoint. It estimates depth from palm width and solves the elbows from the rig's arm lengths. Mirror mode swaps the driven arms and reflects horizontal motion once. Index and little finger bases orient each palm when the rig supplies those bones.
+`VisionTracker+Capture.swift` configures Vision `VNDetectHumanHandPoseRequest` (21 joints per hand). `HandGestureRecognizer.swift` classifies poses (thumbsUp, thumbsDown, peace, heart, point, openPalm). `VRMHandIKMath.FrontView` projects each wrist through the preview camera onto an estimated depth plane before solving the elbow within the rig's reach. Orbit changes the viewpoint around the pose. Mirror mode swaps the driven arms and reflects horizontal motion once. `VRMHandPose` estimates palm orientation, curl and spread from landmarks. `VRMFingerRig` applies these relative to the model's rest axes. Palm orientation requires at least two mapped non-thumb knuckles. Models without finger bones still track wrist position.
 
 ## Code Signing
 

@@ -11,26 +11,28 @@ enum VRMHandIKMath {
         var wrist: SIMD3<Float>
     }
 
-    /// The input image spans both arms. Its center belongs to the torso, even for a single detected wrist.
-    static func wristTarget(
-        wrist: SIMD2<Float>,
-        shoulderCenter: SIMD3<Float>,
-        modelHeight: Float,
-        mirrorMode: Bool,
-        palmSpan: Float,
-        faceBounds: SIMD4<Float> = .zero
-    ) -> SIMD3<Float> {
-        var center = SIMD2<Float>(0.5, 0.35)
-        if faceBounds.z > 0.01, faceBounds.w > 0.01 {
-            center = SIMD2(faceBounds.x + faceBounds.z * 0.5, faceBounds.y - faceBounds.w * 0.25)
+    struct FrontView {
+        let position: SIMD3<Float>
+        let orientation: simd_quatf
+        let verticalFOV: Float
+        let aspect: Float
+
+        /// Intersect the preview ray with the estimated hand plane in front of the body.
+        func wristTarget(
+            wrist: SIMD2<Float>,
+            shoulderZ: Float,
+            modelHeight: Float,
+            mirrorMode: Bool,
+            palmSpan: Float
+        ) -> SIMD3<Float> {
+            let depth = clamp(0.12 + (palmSpan - 0.08) * 0.6, min: 0.09, max: 0.18)
+            let planeZ = min(shoulderZ + modelHeight * depth, position.z - modelHeight * 0.06)
+            let x = (wrist.x * 2 - 1) * (mirrorMode ? -1 : 1)
+            let y = wrist.y * 2 - 1
+            let tangent = tan(verticalFOV * 0.5)
+            let ray = orientation.act(SIMD3(x * aspect * tangent, y * tangent, -1))
+            return position + ray * ((planeZ - position.z) / ray.z)
         }
-        // Both VRM versions face +Z after loading. Palm width only estimates depth.
-        let depth = clamp(0.12 + (palmSpan - 0.08) * 0.6, min: 0.09, max: 0.18)
-        return shoulderCenter + modelHeight * SIMD3<Float>(
-            (wrist.x - center.x) * (mirrorMode ? -0.68 : 0.68),
-            (wrist.y - center.y) * 0.38,
-            depth
-        )
     }
 
     /// Solves a two-bone chain for shoulder->elbow->wrist with clamped reach.

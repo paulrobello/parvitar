@@ -56,43 +56,28 @@ final class VRMHandIKMathTests: XCTestCase {
         XCTAssertGreaterThan(solution.wrist.z, shoulder.z)
     }
 
-    func testWristTargetMirrorsHorizontalOffset() {
-        let shoulder = SIMD3<Float>(0.1, 1.0, -0.2)
-        let wrist = SIMD2<Float>(0.75, 0.5)
-        let modelHeight: Float = 1.6
-        let palmSpan: Float = 0.08
-
-        let normal = VRMHandIKMath.wristTarget(
-            wrist: wrist,
-            shoulderCenter: shoulder,
-            modelHeight: modelHeight,
-            mirrorMode: false,
-            palmSpan: palmSpan
-        )
-        let mirrored = VRMHandIKMath.wristTarget(
-            wrist: wrist,
-            shoulderCenter: shoulder,
-            modelHeight: modelHeight,
-            mirrorMode: true,
-            palmSpan: palmSpan
-        )
-
-        XCTAssertGreaterThan(normal.x, shoulder.x)
-        XCTAssertLessThan(mirrored.x, shoulder.x)
-        XCTAssertEqual(normal.y, mirrored.y, accuracy: 0.0001)
-        XCTAssertEqual(normal.z, mirrored.z, accuracy: 0.0001)
+    func testWristTargetMirrorsAroundTheViewCenterAndStaysInFront() {
+        let view = VRMHandIKMath.FrontView(position: SIMD3(0, 1, 1), orientation: simd_quatf(real: 1, imag: .zero),
+                                           verticalFOV: .pi / 6, aspect: 16 / 9)
+        for span: Float in [0, 0.08, 0.3] {
+            let wrist = SIMD2<Float>(0.75, 0.6)
+            let normal = view.wristTarget(wrist: wrist, shoulderZ: 0, modelHeight: 1.6, mirrorMode: false, palmSpan: span)
+            let mirrored = view.wristTarget(wrist: wrist, shoulderZ: 0, modelHeight: 1.6, mirrorMode: true, palmSpan: span)
+            XCTAssertGreaterThan(normal.x, 0)
+            XCTAssertGreaterThan(normal.z, 0)
+            XCTAssertEqual(normal.x, -mirrored.x, accuracy: 0.0001)
+            XCTAssertEqual(normal.y, mirrored.y, accuracy: 0.0001)
+            XCTAssertEqual(normal.z, mirrored.z, accuracy: 0.0001)
+        }
     }
 
-    func testFaceRelativeWristTargetFollowsBodyAndStaysInFront() {
-        let center = SIMD3<Float>(0.2, 1.1, 0.05)
-        for mirror in [true, false] {
-            let target = VRMHandIKMath.wristTarget(
-                wrist: SIMD2(0.7, 0.4), shoulderCenter: center, modelHeight: 1.6,
-                mirrorMode: mirror, palmSpan: 0, faceBounds: SIMD4(0.6, 0.5, 0.2, 0.4)
-            )
-            XCTAssertEqual(target.x, center.x, accuracy: 0.0001)
-            XCTAssertEqual(target.y, center.y, accuracy: 0.0001)
-            XCTAssertGreaterThan(target.z, center.z)
-        }
+    func testWristRemainsBehindNearPlaneWhenZoomedIn() {
+        let view = VRMHandIKMath.FrontView(position: SIMD3(0, 1, 0.24), orientation: simd_quatf(real: 1, imag: .zero),
+                                           verticalFOV: .pi / 6, aspect: 16 / 9)
+        let point = view.wristTarget(wrist: SIMD2(0.5, 0.5), shoulderZ: 0.05, modelHeight: 1.6, mirrorMode: false, palmSpan: 0.25)
+        XCTAssertEqual(point.x, 0)
+        XCTAssertEqual(point.y, 1)
+        XCTAssertGreaterThan(point.z, 0.05)
+        XCTAssertLessThan(point.z, view.position.z - 0.01)
     }
 }

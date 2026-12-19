@@ -34,6 +34,7 @@ final class VRMAvatarRenderer: AvatarRenderer {
         var lowerRestOrientation: simd_quatf
         var handRestOrientation: simd_quatf
         var palmInHand: simd_quatf?
+        var fingers: [VRMFingerRig]
         var upperRestDirectionInParent: SIMD3<Float>
         var lowerRestDirectionInParent: SIMD3<Float>
         var upperLength: Float
@@ -91,7 +92,7 @@ final class VRMAvatarRenderer: AvatarRenderer {
     /// Camera vertical offset as fraction of model height (0 = auto).
     var cameraHeightOffset: Float = 0.0
     /// Reference to the camera node for live updates.
-    private var cameraNode: Entity?
+    private(set) var cameraNode: Entity?
     /// Base model height used for camera positioning.
     private var modelHeight: Float = 1.5
     /// Base look-at Y coordinate.
@@ -293,10 +294,13 @@ final class VRMAvatarRenderer: AvatarRenderer {
             fallback: SIMD3<Float>(0, -1, 0)
         )
 
+        let bases: [HumanoidBone] = isLeft
+            ? [.leftIndexProximal, .leftMiddleProximal, .leftRingProximal, .leftLittleProximal]
+            : [.rightIndexProximal, .rightMiddleProximal, .rightRingProximal, .rightLittleProximal]
+        let knuckles = bases.compactMap { node.entity(for: $0)?.position(relativeTo: hand) }
         var palmInHand: simd_quatf?
-        if let index = node.entity(for: isLeft ? .leftIndexProximal : .rightIndexProximal),
-           let little = node.entity(for: isLeft ? .leftLittleProximal : .rightLittleProximal) {
-            palmInHand = palmFrame(index: index.position(relativeTo: hand), little: little.position(relativeTo: hand))
+        if let first = knuckles.first, let last = knuckles.last {
+            palmInHand = palmFrame(index: first, little: last)
         }
 
         return ArmIKRigPose(
@@ -304,6 +308,9 @@ final class VRMAvatarRenderer: AvatarRenderer {
             lowerRestOrientation: lower.orientation,
             handRestOrientation: hand.orientation,
             palmInHand: palmInHand,
+            fingers: palmInHand.map {
+                VRMFingerRig.capture(node, palm: hand.orientation(relativeTo: nil) * $0, isLeft: isLeft)
+            } ?? [],
             upperRestDirectionInParent: upperDirection,
             lowerRestDirectionInParent: lowerDirection,
             upperLength: max(0.001, simd_length(lowerWorld - upperWorld)),
@@ -312,8 +319,15 @@ final class VRMAvatarRenderer: AvatarRenderer {
     }
 
     private func applyHandArmIK(to node: VRMEntity, from data: BlendshapeData) {
-        guard let left = node.entity(for: .leftUpperArm), let right = node.entity(for: .rightUpperArm) else { return }
-        let center = (left.position(relativeTo: nil) + right.position(relativeTo: nil)) * 0.5
+        guard let cameraNode, let lens = cameraNode.components[PerspectiveCameraComponent.self] else { return }
+        // Orbit changes the viewpoint around the pose. Solve in the equivalent front view.
+        let front = simd_quatf(angle: -cameraOrbit, axis: SIMD3(0, 1, 0))
+        let view = VRMHandIKMath.FrontView(
+            position: front.act(cameraNode.position),
+            orientation: front * cameraNode.orientation,
+            verticalFOV: lens.fieldOfViewInDegrees * .pi / 180,
+            aspect: Float(outputSize.width / outputSize.height)
+        )
 
         let leftConfig = ArmIKConfig(
             hand: mirrorMode ? data.rightHand : data.leftHand,
@@ -331,15 +345,14 @@ final class VRMAvatarRenderer: AvatarRenderer {
             lowerBone: .rightLowerArm,
             handBone: .rightHand
         )
-        applyArmIK(on: node, config: leftConfig, center: center, faceBounds: data.faceBounds)
-        applyArmIK(on: node, config: rightConfig, center: center, faceBounds: data.faceBounds)
+        applyArmIK(on: node, config: leftConfig, view: view)
+        applyArmIK(on: node, config: rightConfig, view: view)
     }
 
     private func applyArmIK(
         on node: VRMEntity,
         config: ArmIKConfig,
-        center: SIMD3<Float>,
-        faceBounds: SIMD4<Float>
+        view: VRMHandIKMath.FrontView
     ) {
         guard let rigPose = config.rigPose,
               let upper = node.entity(for: config.upperBone),
@@ -360,13 +373,13 @@ final class VRMAvatarRenderer: AvatarRenderer {
         }
 
         let shoulderWorld = upper.position(relativeTo: nil)
-        let target = VRMHandIKMath.wristTarget(
+        let pose = VRMHandPose(hand, mirrored: mirrorMode, aspect: view.aspect)
+        let target = view.wristTarget(
             wrist: wrist,
-            shoulderCenter: center,
+            shoulderZ: shoulderWorld.z,
             modelHeight: modelHeight,
             mirrorMode: mirrorMode,
-            palmSpan: resolvePalmSpan(hand),
-            faceBounds: faceBounds
+            palmSpan: pose?.palmSpan ?? 0.08
         )
         // Keep the elbow down and to its own side while allowing the wrist to cross the torso.
         guard let chain = VRMHandIKMath.solveTwoBone(
@@ -411,11 +424,12 @@ final class VRMAvatarRenderer: AvatarRenderer {
             desiredDirectionInParent: lowerDesiredDirection
         )
         lower.orientation = simd_slerp(lower.orientation, lowerTargetOrientation, ikBlendFactor)
-        handNode.orientation = simd_slerp(
-            handNode.orientation,
-            handOrientationTarget(for: hand, joint: handNode, rig: rigPose),
-            ikBlendFactor * 0.8
-        )
+        var targetOrientation = rigPose.handRestOrientation
+        if let pose, let palm = rigPose.palmInHand, let parent = handNode.parent {
+            targetOrientation = parent.orientation(relativeTo: nil).inverse * pose.orientation * palm.inverse
+        }
+        handNode.orientation = simd_slerp(handNode.orientation, targetOrientation, ikBlendFactor)
+        for finger in rigPose.fingers { finger.apply(pose, blend: ikBlendFactor) }
     }
 
     private func relaxArm(
@@ -427,6 +441,7 @@ final class VRMAvatarRenderer: AvatarRenderer {
         upper.orientation = simd_slerp(upper.orientation, rigPose.upperRestOrientation, ikRelaxBlendFactor)
         lower.orientation = simd_slerp(lower.orientation, rigPose.lowerRestOrientation, ikRelaxBlendFactor)
         hand.orientation = simd_slerp(hand.orientation, rigPose.handRestOrientation, ikRelaxBlendFactor)
+        for finger in rigPose.fingers { finger.apply(nil, blend: ikRelaxBlendFactor) }
     }
 
     private func orientation(
@@ -447,22 +462,6 @@ final class VRMAvatarRenderer: AvatarRenderer {
         return simd_normalize(delta * restOrientation)
     }
 
-    private func resolvePalmSpan(_ hand: HandData) -> Float {
-        let indexMCP = hand[.indexMCP]
-        let littleMCP = hand[.littleMCP]
-        if indexMCP != .zero, littleMCP != .zero {
-            return simd_length(indexMCP - littleMCP)
-        }
-
-        let indexTip = hand[.indexTip]
-        let littleTip = hand[.littleTip]
-        if indexTip != .zero, littleTip != .zero {
-            return simd_length(indexTip - littleTip)
-        }
-
-        return 0.08
-    }
-
     private func palmFrame(index: SIMD3<Float>, little: SIMD3<Float>) -> simd_quatf? {
         let along = index + little
         let across = index - little
@@ -472,20 +471,6 @@ final class VRMAvatarRenderer: AvatarRenderer {
         guard simd_length_squared(normal) > 0.04 else { return nil }
         let z = simd_normalize(normal)
         return simd_quatf(simd_float3x3(columns: (simd_cross(y, z), y, z)))
-    }
-
-    private func handOrientationTarget(for hand: HandData, joint: Entity, rig: ArmIKRigPose) -> simd_quatf {
-        guard let palm = rig.palmInHand, let parent = joint.parent,
-              hand[.indexMCP] != .zero, hand[.littleMCP] != .zero else { return rig.handRestOrientation }
-
-        func relative(_ finger: HandJoint) -> SIMD3<Float> {
-            let offset = hand[finger] - hand[.wrist]
-            return SIMD3(offset.x * (mirrorMode ? -0.68 : 0.68), offset.y * 0.38, 0)
-        }
-        guard let target = palmFrame(index: relative(.indexMCP), little: relative(.littleMCP)) else {
-            return rig.handRestOrientation
-        }
-        return parent.orientation(relativeTo: nil).inverse * target * palm.inverse
     }
 
     // MARK: - Scene Setup
