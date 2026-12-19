@@ -7,6 +7,59 @@ import XCTest
 
 @MainActor
 final class VRMHandPoseTests: XCTestCase {
+    func testElbowBendsRemainVisibleWithLowAndCloseHands() async throws {
+        let renderer = VRMAvatarRenderer()
+        let url = try XCTUnwrap(Bundle(for: VRMAvatarRenderer.self).url(forResource: "default_avatar", withExtension: "vrm"))
+        renderer.cameraZoom = 1.2
+        try await renderer.loadModel(from: url)
+        defer { renderer.cleanup() }
+        let rig = try XCTUnwrap(renderer.vrmNode)
+        let camera = try XCTUnwrap(renderer.cameraNode)
+        let lens = try XCTUnwrap(camera.components[PerspectiveCameraComponent.self])
+        let tangent = tan(lens.fieldOfViewInDegrees * .pi / 360)
+        let aspect = Float(renderer.outputSize.width / renderer.outputSize.height)
+
+        func project(_ joint: Entity) -> SIMD2<Float> {
+            let p = joint.position(relativeTo: camera)
+            return SIMD2(p.x, p.y) / (-p.z * 2 * tangent)
+        }
+        for mirrored in [false, true] {
+            renderer.mirrorMode = mirrored
+            let shoulder = try XCTUnwrap(rig.entity(for: mirrored ? .rightUpperArm : .leftUpperArm))
+            let elbow = try XCTUnwrap(rig.entity(for: mirrored ? .rightLowerArm : .leftLowerArm))
+            let wrist = try XCTUnwrap(rig.entity(for: mirrored ? .rightHand : .leftHand))
+            let upper = simd_distance(shoulder.position(relativeTo: nil), elbow.position(relativeTo: nil))
+            let lower = simd_distance(elbow.position(relativeTo: nil), wrist.position(relativeTo: nil))
+            for close in [false, true] {
+                let target = close ? SIMD2<Float>(0.68, 0.43) : SIMD2<Float>(0.70, 0.22)
+                var data = BlendshapeData.empty
+                let input = hand(folded: [])
+                data.leftHand = input
+                for key in HandJoint.allCases {
+                    data.leftHand[key] = target + (input[key] - input[.wrist]) * (close ? 3 : 1)
+                }
+                renderer.updateBlendshapes(data)
+                for _ in 0 ..< 60 { renderer.updatePose() }
+                let arm = elbow.position(relativeTo: nil) - shoulder.position(relativeTo: nil)
+                let forearm = wrist.position(relativeTo: nil) - elbow.position(relativeTo: nil)
+                XCTAssertEqual(simd_length(arm), upper, accuracy: 0.0001)
+                XCTAssertEqual(simd_length(forearm), lower, accuracy: 0.0001)
+                XCTAssertEqual(0.5 + project(wrist).x / aspect, mirrored ? 1 - target.x : target.x, accuracy: 0.002)
+                XCTAssertEqual(0.5 + project(wrist).y, target.y, accuracy: 0.002)
+                XCTAssertGreaterThan(arm.x * (mirrored ? -1 : 1), 0)
+                XCTAssertLessThan(arm.y, 0)
+                if close {
+                    XCTAssertLessThan(simd_dot(simd_normalize(arm), simd_normalize(forearm)), cos(105 * Float.pi / 180))
+                } else {
+                    XCTAssertGreaterThan(arm.x * (mirrored ? -1 : 1), upper * 0.5)
+                    let a = simd_normalize(project(elbow) - project(shoulder))
+                    let b = simd_normalize(project(wrist) - project(elbow))
+                    XCTAssertLessThan(simd_dot(a, b), cos(60 * Float.pi / 180))
+                }
+            }
+        }
+    }
+
     func testWristTiltAndPartialKnuckleTracking() throws {
         var input = hand(folded: [])
         let open = try XCTUnwrap(VRMHandPose(input, mirrored: false, aspect: 16 / 9))

@@ -21,18 +21,28 @@ enum VRMHandIKMath {
         func wristTarget(
             wrist: SIMD2<Float>,
             shoulderZ: Float,
-            modelHeight: Float,
+            armLength: Float,
             mirrorMode: Bool,
             palmSpan: Float
         ) -> SIMD3<Float> {
-            let depth = clamp(0.12 + (palmSpan - 0.08) * 0.6, min: 0.09, max: 0.18)
-            let planeZ = min(shoulderZ + modelHeight * depth, position.z - modelHeight * 0.06)
+            // A large palm can be a bent arm near the face. Keep depth proportional to the rig's reach.
+            let depth = clamp(0.42 + (palmSpan - 0.08) * 0.9, min: 0.35, max: 0.48)
+            let planeZ = min(shoulderZ + armLength * depth, position.z - armLength * 0.15)
             let x = (wrist.x * 2 - 1) * (mirrorMode ? -1 : 1)
             let y = wrist.y * 2 - 1
             let tangent = tan(verticalFOV * 0.5)
             let ray = orientation.act(SIMD3(x * aspect * tangent, y * tangent, -1))
             return position + ray * ((planeZ - position.z) / ray.z)
         }
+    }
+
+    static func elbowPole(offset: SIMD3<Float>, upperLength: Float, isLeft: Bool) -> SIMD3<Float> {
+        let side: Float = isLeft ? 1 : -1
+        // Low wrists need clearance beside the torso. As the hand reaches out, let the elbow hang below it.
+        let drop = max(0, -offset.y)
+        let reach = max(0, side * offset.x)
+        let outward = clamp(0.8 + 1.5 * (drop - reach) / upperLength, min: 0.15, max: 1.5)
+        return SIMD3(side * outward, -1, 0)
     }
 
     /// Solves a two-bone chain for shoulder->elbow->wrist with clamped reach.

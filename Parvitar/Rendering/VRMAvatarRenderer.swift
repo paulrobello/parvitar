@@ -377,18 +377,17 @@ final class VRMAvatarRenderer: AvatarRenderer {
         let target = view.wristTarget(
             wrist: wrist,
             shoulderZ: shoulderWorld.z,
-            modelHeight: modelHeight,
+            armLength: rigPose.upperLength + rigPose.lowerLength,
             mirrorMode: mirrorMode,
             palmSpan: pose?.palmSpan ?? 0.08
         )
-        // Keep the elbow down and to its own side while allowing the wrist to cross the torso.
         guard let chain = VRMHandIKMath.solveTwoBone(
             shoulder: shoulderWorld,
             target: target,
             upperLength: rigPose.upperLength,
             lowerLength: rigPose.lowerLength,
             bendSign: 1,
-            pole: SIMD3(config.isLeft ? 0.55 : -0.55, -1, 0)
+            pole: VRMHandIKMath.elbowPole(offset: target - shoulderWorld, upperLength: rigPose.upperLength, isLeft: config.isLeft)
         ) else {
             relaxArm(upper: upper, lower: lower, hand: handNode, rigPose: rigPose)
             return
