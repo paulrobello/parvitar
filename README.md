@@ -54,7 +54,7 @@ New to Parvitar? Install the prebuilt release — it is signed with a Developer 
 
 ### Prebuilt release (signed and notarized)
 
-1. Open the [latest release](https://github.com/paulrobello/parvitar/releases/latest) and download `parvitar-macos.zip`.
+1. Open the [latest release](https://github.com/paulrobello/parvitar/releases/latest) and download `parvitar-macos-notarized.zip`.
 2. Unzip it and drag **Parvitar.app** into `/Applications`.
 3. Launch Parvitar. The **Extension** section opens by itself with a setup guide. Click **Install Extension** and follow [Approving the camera extension](#approving-the-camera-extension).
 4. Start the pipeline. Select "Parvitar Camera" in Zoom, Teams, or any other video app.
