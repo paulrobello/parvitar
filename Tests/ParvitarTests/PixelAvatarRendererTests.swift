@@ -73,7 +73,7 @@ final class PixelAvatarRendererTests: XCTestCase {
         for gesture in HandGesture.allCases {
             data.gestures = [gesture]
             renderer.updateBlendshapes(data)
-            try poses.insert(pixels(renderer, 845 ..< 1050, 115 ..< 388))
+            try poses.insert(pixels(renderer, 821 ..< 980, 285 ..< 477))
             XCTAssertEqual(try pixels(renderer, 570 ..< 710, 395 ..< 446), talking)
         }
         XCTAssertEqual(poses.count, HandGesture.allCases.count)
@@ -109,16 +109,67 @@ final class PixelAvatarRendererTests: XCTestCase {
         frame.rightHand.gestures = [.point]
         frame.gestures = [.heart, .point]
         renderer.updateBlendshapes(frame)
-        let left = try pixels(renderer, 845 ..< 1050, 115 ..< 388)
-        let right = try pixels(renderer, 230 ..< 435, 115 ..< 388)
+        let left = try pixels(renderer, 821 ..< 980, 285 ..< 477)
+        let right = try pixels(renderer, 300 ..< 459, 285 ..< 477)
         frame.rightHand.gestures = [.peace]
         frame.gestures = [.heart, .peace]
         renderer.updateBlendshapes(frame)
-        XCTAssertEqual(try pixels(renderer, 845 ..< 1050, 115 ..< 388), left)
-        XCTAssertNotEqual(try pixels(renderer, 230 ..< 435, 115 ..< 388), right)
+        XCTAssertEqual(try pixels(renderer, 821 ..< 980, 285 ..< 477), left)
+        XCTAssertNotEqual(try pixels(renderer, 300 ..< 459, 285 ..< 477), right)
     }
 
-    func testRaisedArmsHaveOneElbowAndOutwardFacingPalms() async throws {
+    func testCameraFacingPalmsHaveInwardThumbsOnBothSides() async throws {
+        let renderer = try await makeRenderer()
+        var frame = BlendshapeData.empty
+        frame.faceBounds = SIMD4(0.38, 0.3, 0.24, 0.4)
+        frame.isFaceDetected = true
+        frame.gestures = [.openPalm]
+        frame.leftHand.isDetected = true
+        frame.leftHand.gestures = [.openPalm]
+        frame.leftHand[.wrist] = SIMD2(0.735, 0.275)
+        frame.rightHand.isDetected = true
+        frame.rightHand.gestures = [.openPalm]
+        frame.rightHand[.wrist] = SIMD2(0.265, 0.275)
+        renderer.updateBlendshapes(frame)
+
+        for mirrored in [false, true] {
+            renderer.mirrorMode = mirrored
+            let output = try pixels(renderer, 0 ..< 1280, 0 ..< 720)
+            for side in [-1, 1] {
+                // At the thumb row, the palm extends inward and the outer edge has already tapered.
+                let wristX = 640 + side * 258
+                XCTAssertEqual(output[(489 * 1280 + wristX - side * 51) * 4 + 3], 255)
+                XCTAssertEqual(output[(489 * 1280 + wristX + side * 51) * 4 + 3], 0)
+            }
+        }
+    }
+
+    func testDistantWristsCannotStretchTheSleevesAcrossTheFrame() async throws {
+        let renderer = try await makeRenderer()
+        var frame = BlendshapeData.empty
+        frame.isFaceDetected = true
+        frame.faceBounds = SIMD4(0.45, 0.425, 0.1, 0.15)
+        frame.leftHand.isDetected = true
+        frame.rightHand.isDetected = true
+        frame.leftHand.gestures = [.openPalm]
+        frame.rightHand.gestures = [.openPalm]
+        frame.gestures = [.openPalm]
+        for y: Float in [0.05, 0.47, 0.95] {
+            frame.leftHand[.wrist] = SIMD2(0.98, y)
+            frame.rightHand[.wrist] = SIMD2(0.02, y)
+            renderer.updateBlendshapes(frame)
+            for columns in [280 ..< 415, 865 ..< 1000] {
+                let hands = try pixels(renderer, columns, 0 ..< 720)
+                XCTAssertTrue(hands.contains(where: { $0 != 0 }), "The wrist should remain visible")
+            }
+            for columns in [0 ..< 280, 1000 ..< 1280] {
+                let margin = try pixels(renderer, columns, 0 ..< 720)
+                XCTAssertFalse(margin.contains(where: { $0 != 0 }), "Arm escaped the portrait at wrist height \(y)")
+            }
+        }
+    }
+
+    func testShortRaisedArmsKeepOneElbowAndGestureIdentity() async throws {
         let renderer = try await makeRenderer()
         var frame = BlendshapeData.empty
         frame.isFaceDetected = true
@@ -140,17 +191,17 @@ final class PixelAvatarRendererTests: XCTestCase {
                 return output[(y * 1280 + column) * 4 + 3] != 0
             }
 
-            // The heart pinch and the open palm's thumb belong on the outside of their wrists.
-            XCTAssertTrue(opaque(967, 261))
-            XCTAssertFalse(opaque(925, 261))
-            XCTAssertTrue(opaque(283, 285))
-            XCTAssertFalse(opaque(385, 285))
+            // Distinct gestures must follow their own wrists through the final mirror transform.
+            XCTAssertTrue(opaque(919, 369))
+            XCTAssertFalse(opaque(877, 369))
+            XCTAssertTrue(opaque(433, 393))
+            XCTAssertFalse(opaque(331, 393))
 
             for sign in [-1, 1] {
-                XCTAssertTrue(opaque(640 + sign * 270, 510), "Elbow must join the two links")
-                XCTAssertTrue(opaque(640 + sign * 186, 515), "Upper arm must reach the elbow")
-                XCTAssertTrue(opaque(640 + sign * 288, 420), "Forearm must reach the wrist")
-                XCTAssertFalse(opaque(640 + sign * 236, 425), "Keep the space inside the bend clear")
+                XCTAssertTrue(opaque(640 + sign * 222, 534), "Elbow must join the two links")
+                XCTAssertTrue(opaque(640 + sign * 174, 522), "Upper arm must reach the elbow")
+                XCTAssertTrue(opaque(640 + sign * 246, 486), "Forearm must reach the wrist")
+                XCTAssertFalse(opaque(640 + sign * 174, 464), "Keep the space inside the bend clear")
             }
         }
     }

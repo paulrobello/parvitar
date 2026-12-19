@@ -38,15 +38,17 @@ struct PixelPortrait {
     }
 
     func draw(in context: CGContext, pose: PixelPose, data: BlendshapeData, mouthHeight: Float) {
-        let left = handTarget(data.leftHand, bounds: data.faceBounds)
-        let right = handTarget(data.rightHand, bounds: data.faceBounds)
+        let leftShoulder = CGPoint(x: 38, y: 44)
+        let rightShoulder = CGPoint(x: 19, y: 44)
+        let left = handTarget(data.leftHand, bounds: data.faceBounds, shoulder: leftShoulder)
+        let right = handTarget(data.rightHand, bounds: data.faceBounds, shoulder: rightShoulder)
         if let left {
-            drawSleeve(in: context, to: left, isLeft: true)
+            drawSleeve(in: context, from: leftShoulder, to: left)
         } else {
             context.sprite(restLeft, x: 38, y: 40)
         }
         if let right {
-            drawSleeve(in: context, to: right, isLeft: false)
+            drawSleeve(in: context, from: rightShoulder, to: right)
         } else {
             context.sprite(restRight, x: 11, y: 40)
         }
@@ -132,22 +134,25 @@ struct PixelPortrait {
         }
     }
 
-    private func handTarget(_ hand: HandData, bounds: SIMD4<Float>) -> CGPoint? {
+    private func handTarget(_ hand: HandData, bounds: SIMD4<Float>, shoulder: CGPoint) -> CGPoint? {
         guard hand.isDetected, let wrist = hand.joints[.wrist], wrist != .zero else { return nil }
         let centerX = bounds.z > 0 ? bounds.x + bounds.z / 2 : 0.5
         let centerY = bounds.w > 0 ? bounds.y + bounds.w / 2 : 0.5
         let dx = (wrist.x - centerX) / max(0.18, bounds.z)
         let dy = (wrist.y - centerY) / max(0.28, bounds.w)
-        let x = max(-8, min(65, 28.5 + dx * 26))
-        let y = max(10, min(51, 26 - dy * 27))
-        return CGPoint(x: CGFloat(x.rounded()), y: CGFloat(y.rounded()))
+        let offsetX = 28.5 + CGFloat(dx) * 22 - shoulder.x
+        let offsetY = min(51, 36 - CGFloat(dy) * 16) - shoulder.y
+
+        // Reach is measured in portrait pixels, independent of face size and output zoom.
+        let reach: CGFloat = 14
+        let scale = reach / max(reach, hypot(offsetX, offsetY))
+        return CGPoint(x: shoulder.x + (offsetX * scale).rounded(), y: shoulder.y + (offsetY * scale).rounded())
     }
 
-    private func drawSleeve(in c: CGContext, to point: CGPoint, isLeft: Bool) {
-        let shoulder = CGPoint(x: isLeft ? 36 : 21, y: 44)
+    private func drawSleeve(in c: CGContext, from shoulder: CGPoint, to point: CGPoint) {
         let dx = point.x - shoulder.x
         let dy = point.y - shoulder.y
-        let side: CGFloat = isLeft ? 1 : -1
+        let side: CGFloat = shoulder.x > 28.5 ? 1 : -1
         let elbow = CGPoint(
             x: (shoulder.x + dx / 2 + side * min(7, max(0, -dy * 0.4))).rounded(),
             y: min(51, (shoulder.y + dy / 2 + min(7, abs(dx) / 3)).rounded())
@@ -190,8 +195,9 @@ struct PixelPortrait {
         c.translateBy(x: p.x, y: p.y)
         let gesture = HandGesture.allCases.first(where: active.contains)
         let sideways = gesture == .thumbsUp || gesture == .thumbsDown
-        // Upright cells show a right palm. The two thumb cells have their cuffs on the left edge.
-        if sideways != isLeft { c.scaleBy(x: -1, y: 1) }
+        // The camera-facing cells have the thumb on image left. The pinch and resting fist face the opposite way.
+        let flip = (gesture == .heart || gesture == nil) ? isLeft : !isLeft
+        if flip { c.scaleBy(x: -1, y: 1) }
         if let gesture, let sprite = gestures[gesture] {
             let cuffY: CGFloat = switch gesture {
             case .thumbsUp: 10
