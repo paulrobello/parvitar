@@ -11,31 +11,25 @@ enum VRMHandIKMath {
         var wrist: SIMD3<Float>
     }
 
-    /// Maps a normalized wrist coordinate from Vision space into a 3D target near the shoulder.
+    /// The input image spans both arms. Its center belongs to the torso, even for a single detected wrist.
     static func wristTarget(
         wrist: SIMD2<Float>,
-        shoulderWorld: SIMD3<Float>,
+        shoulderCenter: SIMD3<Float>,
         modelHeight: Float,
         mirrorMode: Bool,
-        palmSpan: Float
+        palmSpan: Float,
+        faceBounds: SIMD4<Float> = .zero
     ) -> SIMD3<Float> {
-        let horizontalReach = modelHeight * 0.34
-        let verticalReach = modelHeight * 0.28
-        let depthReach = modelHeight * 0.18
-
-        var xOffset = (wrist.x - 0.5) * 2.0 * horizontalReach
-        if mirrorMode {
-            xOffset = -xOffset
+        var center = SIMD2<Float>(0.5, 0.35)
+        if faceBounds.z > 0.01, faceBounds.w > 0.01 {
+            center = SIMD2(faceBounds.x + faceBounds.z * 0.5, faceBounds.y - faceBounds.w * 0.25)
         }
-
-        let yOffset = (wrist.y - 0.35) * verticalReach
-        let depthFactor = clamp((palmSpan - 0.08) * 5.0, min: -0.6, max: 1.0)
-        let zOffset = depthFactor * depthReach + modelHeight * 0.03
-
-        return SIMD3<Float>(
-            shoulderWorld.x + xOffset,
-            shoulderWorld.y + yOffset,
-            shoulderWorld.z + zOffset
+        // Both VRM versions face +Z after loading. Palm width only estimates depth.
+        let depth = clamp(0.12 + (palmSpan - 0.08) * 0.6, min: 0.09, max: 0.18)
+        return shoulderCenter + modelHeight * SIMD3<Float>(
+            (wrist.x - center.x) * (mirrorMode ? -0.68 : 0.68),
+            (wrist.y - center.y) * 0.38,
+            depth
         )
     }
 
@@ -51,11 +45,7 @@ enum VRMHandIKMath {
         let minLength: Float = 0.0001
         guard upperLength > minLength, lowerLength > minLength else { return nil }
 
-        var shoulderToTarget = target - shoulder
-        if simd_length_squared(shoulderToTarget) < minLength {
-            shoulderToTarget = SIMD3<Float>(0, -1, 0)
-        }
-
+        let shoulderToTarget = target - shoulder
         let direction = normalizeSafe(shoulderToTarget, fallback: SIMD3<Float>(0, -1, 0))
         let maxReach = max(minLength, upperLength + lowerLength - 0.0005)
         let minReach = max(minLength, abs(upperLength - lowerLength) + 0.0005)

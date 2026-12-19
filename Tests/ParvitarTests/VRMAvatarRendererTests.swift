@@ -7,10 +7,128 @@ import CoreVideo
 import Metal
 @testable import Parvitar
 import RealityKit
+import VRMRealityKit
 import XCTest
 
 @MainActor
 final class VRMAvatarRendererTests: XCTestCase {
+    func testTrackedArmFollowsWristAcrossCenterAndRelaxes() async throws {
+        let url = try XCTUnwrap(Bundle(for: VRMAvatarRenderer.self).url(forResource: "default_avatar", withExtension: "vrm"))
+        let renderer = VRMAvatarRenderer()
+        defer { renderer.cleanup() }
+        try await renderer.loadModel(from: url)
+        let rig = try XCTUnwrap(renderer.vrmNode)
+        let left = try XCTUnwrap(rig.entity(for: .leftHand))
+        let right = try XCTUnwrap(rig.entity(for: .rightHand))
+        let shoulder = try XCTUnwrap(rig.entity(for: .leftUpperArm)).position(relativeTo: nil)
+        let elbow = try XCTUnwrap(rig.entity(for: .leftLowerArm))
+        let restLeft = left.position(relativeTo: nil)
+        let restRight = right.position(relativeTo: nil)
+        XCTAssertGreaterThan(shoulder.x, 0)
+        XCTAssertLessThan(restLeft.y, shoulder.y)
+        XCTAssertGreaterThan(restLeft.z, shoulder.z)
+
+        func settle(_ data: BlendshapeData) {
+            renderer.updateBlendshapes(data)
+            for _ in 0 ..< 60 { renderer.updatePose() }
+        }
+
+        var data = BlendshapeData.empty
+        data.leftHand.isDetected = true
+        data.leftHand.setConfidence(1, for: .wrist)
+        data.leftHand[.wrist] = SIMD2(0.72, 0.65)
+        data.leftHand[.indexMCP] = SIMD2(0.69, 0.77)
+        data.leftHand[.littleMCP] = SIMD2(0.75, 0.77)
+        renderer.mirrorMode = false
+        settle(data)
+        let raised = left.position(relativeTo: nil)
+        XCTAssertGreaterThan(raised.x, shoulder.x)
+        XCTAssertGreaterThan(raised.y, shoulder.y)
+        XCTAssertGreaterThan(raised.z, shoulder.z)
+        XCTAssertLessThan(elbow.position(relativeTo: nil).y, shoulder.y)
+        let index = try XCTUnwrap(rig.entity(for: .leftIndexProximal)).position(relativeTo: nil)
+        let little = try XCTUnwrap(rig.entity(for: .leftLittleProximal)).position(relativeTo: nil)
+        XCTAssertGreaterThan(index.y, raised.y)
+        XCTAssertLessThan(index.x, little.x)
+        XCTAssertLessThan(simd_distance(right.position(relativeTo: nil), restRight), 0.001)
+
+        renderer.mirrorMode = true
+        settle(data)
+        let reflected = right.position(relativeTo: nil)
+        XCTAssertEqual(reflected.x, -raised.x, accuracy: 0.005)
+        XCTAssertEqual(reflected.y, raised.y, accuracy: 0.005)
+        XCTAssertEqual(reflected.z, raised.z, accuracy: 0.005)
+        let reflectedIndex = try XCTUnwrap(rig.entity(for: .rightIndexProximal)).position(relativeTo: nil)
+        XCTAssertEqual(reflectedIndex.x, -index.x, accuracy: 0.005)
+        XCTAssertEqual(reflectedIndex.y, index.y, accuracy: 0.005)
+        XCTAssertLessThan(simd_distance(left.position(relativeTo: nil), restLeft), 0.001)
+
+        data.leftHand.joints = [.wrist: SIMD2(0.42, 0.45)]
+        settle(data)
+        XCTAssertGreaterThan(right.position(relativeTo: nil).x, 0)
+        XCTAssertGreaterThan(right.position(relativeTo: nil).z, shoulder.z)
+        renderer.isHandIKEnabled = false
+        settle(data)
+        XCTAssertLessThan(simd_distance(right.position(relativeTo: nil), restRight), 0.001)
+        renderer.isHandIKEnabled = true
+        data.rightHand = data.leftHand
+        data.rightHand[.wrist] = SIMD2(0.25, 0.55)
+        settle(data)
+        XCTAssertGreaterThan(left.position(relativeTo: nil).x, right.position(relativeTo: nil).x)
+        XCTAssertGreaterThan(left.position(relativeTo: nil).y, right.position(relativeTo: nil).y)
+        data.leftHand.setConfidence(0.1, for: .wrist)
+        data.rightHand = HandData()
+        settle(data)
+        XCTAssertLessThan(simd_distance(left.position(relativeTo: nil), restLeft), 0.001)
+        XCTAssertLessThan(simd_distance(right.position(relativeTo: nil), restRight), 0.001)
+    }
+
+    func testHeadGazeAndWinkFollowMirrorAndReset() async throws {
+        let url = try XCTUnwrap(Bundle(for: VRMAvatarRenderer.self).url(forResource: "default_avatar", withExtension: "vrm"))
+        let renderer = VRMAvatarRenderer()
+        defer { renderer.cleanup() }
+        try await renderer.loadModel(from: url)
+        let rig = try XCTUnwrap(renderer.vrmNode)
+        let head = try XCTUnwrap(rig.entity(for: .head))
+        let neck = try XCTUnwrap(rig.entity(for: .neck))
+        let eye = try XCTUnwrap(rig.entity(for: .leftEye))
+        let headRest = head.orientation(relativeTo: nil)
+        let neckRest = neck.orientation(relativeTo: nil)
+        let eyeRest = eye.orientation
+        let origin = rig.position
+        renderer.headSensitivity = 1
+        var data = BlendshapeData.empty
+        data.isFaceDetected = true
+        data.headRotation = SIMD3(0.1, 0.2, 0.3)
+        data.headTranslation = SIMD3(0.1, 0.1, -0.1)
+        data[.eyeLookInLeft] = 1
+        data[.eyeLookOutRight] = 1
+        data[.eyeBlinkRight] = 1
+        for mirrored in [false, true] {
+            let sign: Float = mirrored ? -1 : 1
+            renderer.mirrorMode = mirrored
+            renderer.updateBlendshapes(data)
+            renderer.updatePose()
+            let turn = head.orientation(relativeTo: nil) * headRest.inverse
+            let neckTurn = neck.orientation(relativeTo: nil) * neckRest.inverse
+            XCTAssertGreaterThan(turn.imag.x, 0)
+            XCTAssertGreaterThan(turn.imag.y * sign, 0)
+            XCTAssertGreaterThan(turn.imag.z * sign, 0)
+            XCTAssertEqual(neckTurn.angle, turn.angle * 0.3, accuracy: 0.001)
+            XCTAssertGreaterThan((rig.position.x - origin.x) * sign, 0)
+            XCTAssertGreaterThan(rig.position.y, origin.y)
+            XCTAssertGreaterThan(rig.position.z, origin.z)
+            XCTAssertGreaterThan((eye.orientation * eyeRest.inverse).imag.y * sign, 0)
+            XCTAssertEqual(rig.instance?.expression(for: .preset(.blinkRight)), mirrored ? 0 : 1)
+            XCTAssertEqual(rig.instance?.expression(for: .preset(.blinkLeft)), mirrored ? 1 : 0)
+        }
+        renderer.updateBlendshapes(.empty)
+        renderer.updatePose()
+        XCTAssertEqual(rig.position, origin)
+        XCTAssertEqual(abs(simd_dot(head.orientation(relativeTo: nil), headRest)), 1, accuracy: 0.0001)
+        XCTAssertEqual(abs(simd_dot(eye.orientation, eyeRest)), 1, accuracy: 0.0001)
+    }
+
     func testAudioAndAutomaticBlinkAnimateWithoutFaceLock() {
         let renderer = VRMAvatarRenderer()
         var data = BlendshapeData.empty

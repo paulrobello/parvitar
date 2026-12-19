@@ -33,6 +33,7 @@ final class VRMAvatarRenderer: AvatarRenderer {
         var upperRestOrientation: simd_quatf
         var lowerRestOrientation: simd_quatf
         var handRestOrientation: simd_quatf
+        var palmInHand: simd_quatf?
         var upperRestDirectionInParent: SIMD3<Float>
         var lowerRestDirectionInParent: SIMD3<Float>
         var upperLength: Float
@@ -48,14 +49,6 @@ final class VRMAvatarRenderer: AvatarRenderer {
         var handBone: HumanoidBone
     }
 
-    private struct ArmChainScoreContext {
-        var preferredSign: Float
-        var shoulder: SIMD3<Float>
-        var target: SIMD3<Float>
-        var toCamera: SIMD3<Float>
-        var isLeft: Bool
-    }
-
     let name = "VRM Avatar Renderer"
     private(set) var isReady = false
     var outputSize: (width: Double, height: Double) {
@@ -69,10 +62,11 @@ final class VRMAvatarRenderer: AvatarRenderer {
     )
 
     private var offscreenRenderer: OffscreenRenderer?
-    private var vrmNode: VRMEntity?
+    private(set) var vrmNode: VRMEntity?
     private var latestData = BlendshapeData.empty
     private var lastFrameTime: TimeInterval?
     private var loadGeneration = 0
+    private var usesEyeBones = false
     private var restHeadRotations: [HumanoidBone: simd_quatf] = [:]
 
     /// Whether to mirror horizontal movements (yaw, roll).
@@ -183,12 +177,15 @@ final class VRMAvatarRenderer: AvatarRenderer {
         offscreenRenderer = renderer
         lastFrameTime = nil
         baseModelPosition = node.position
+        usesEyeBones = switch node.vrm {
+        case let .v0(model): model.firstPerson?.lookAtTypeName == .bone
+        case let .v1(model): model.lookAt != nil && model.lookAt?.type != .expression
+        }
         restHeadRotations.removeAll()
         for bone: HumanoidBone in [.head, .neck] {
-            restHeadRotations[bone] = node.entity(for: bone)?.orientation
+            restHeadRotations[bone] = node.entity(for: bone)?.orientation(relativeTo: nil)
         }
         setupScene(root, model: node)
-        poseArmsDown(node)
         captureArmRigPoses(node)
         updateBackground()
 
@@ -200,13 +197,17 @@ final class VRMAvatarRenderer: AvatarRenderer {
         latestData = data
     }
 
-    func renderFrame() -> CVPixelBuffer? {
-        guard isReady, let vrmNode, let offscreenRenderer else { return nil }
-
+    func updatePose() {
+        guard let vrmNode else { return }
         applyBlendshapes(to: vrmNode, from: latestData)
         applyHeadRotation(to: vrmNode, from: latestData)
         applyHeadTranslation(to: vrmNode, from: latestData)
         applyHandArmIK(to: vrmNode, from: latestData)
+    }
+
+    func renderFrame() -> CVPixelBuffer? {
+        guard isReady, let vrmNode, let offscreenRenderer else { return nil }
+        updatePose()
 
         let now = CACurrentMediaTime()
         let deltaTime = min(now - (lastFrameTime ?? now), 0.1)
@@ -229,22 +230,11 @@ final class VRMAvatarRenderer: AvatarRenderer {
 
     // MARK: - Arm Pose
 
-    /// Rotates the arms down from T-pose to a natural resting position.
-    private func poseArmsDown(_ node: VRMEntity) {
-        let armAngle: Float = 65 * .pi / 180
-        let elbowBend: Float = 15 * .pi / 180
-        let facing: Float = node.frontDirection.z < 0 ? 1 : -1
-        for (bone, rotation): (HumanoidBone, simd_quatf) in [
-            (.leftUpperArm, simd_quatf(angle: armAngle * facing, axis: SIMD3(0, 0, 1))),
-            (.rightUpperArm, simd_quatf(angle: -armAngle * facing, axis: SIMD3(0, 0, 1))),
-            (.leftLowerArm, simd_quatf(angle: elbowBend, axis: SIMD3(0, 1, 0))),
-            (.rightLowerArm, simd_quatf(angle: -elbowBend, axis: SIMD3(0, 1, 0)))
-        ] {
-            guard let joint = node.entity(for: bone) else { continue }
-            joint.orientation = rotation * joint.orientation
-        }
-
-        logger.debug("Arms posed down from T-pose")
+    private func aim(_ joint: Entity, toward direction: SIMD3<Float>, end: Entity) {
+        let segment = end.position(relativeTo: nil) - joint.position(relativeTo: nil)
+        guard simd_length_squared(segment) > 1e-8 else { return }
+        let delta = simd_quatf(from: simd_normalize(segment), to: simd_normalize(direction))
+        joint.setOrientation(delta * joint.orientation(relativeTo: nil), relativeTo: nil)
     }
 
     /// Captures arm rest-pose data used by the runtime IK solver.
@@ -278,6 +268,13 @@ final class VRMAvatarRenderer: AvatarRenderer {
             return nil
         }
 
+        // A VRM 1.0 T-pose can have rotated joint axes. Aim the actual segments in the aligned scene.
+        let isLeft = handBone == .leftHand
+        let side: Float = isLeft ? 1 : -1
+        let down = SIMD3<Float>(side * sin(.pi / 8), -cos(.pi / 8), 0)
+        aim(upper, toward: down, end: lower)
+        aim(lower, toward: down + SIMD3(0, 0, tan(.pi / 12)), end: hand)
+
         let upperWorld = upper.position(relativeTo: nil)
         let lowerWorld = lower.position(relativeTo: nil)
         let handWorld = hand.position(relativeTo: nil)
@@ -296,10 +293,17 @@ final class VRMAvatarRenderer: AvatarRenderer {
             fallback: SIMD3<Float>(0, -1, 0)
         )
 
+        var palmInHand: simd_quatf?
+        if let index = node.entity(for: isLeft ? .leftIndexProximal : .rightIndexProximal),
+           let little = node.entity(for: isLeft ? .leftLittleProximal : .rightLittleProximal) {
+            palmInHand = palmFrame(index: index.position(relativeTo: hand), little: little.position(relativeTo: hand))
+        }
+
         return ArmIKRigPose(
             upperRestOrientation: upper.orientation,
             lowerRestOrientation: lower.orientation,
             handRestOrientation: hand.orientation,
+            palmInHand: palmInHand,
             upperRestDirectionInParent: upperDirection,
             lowerRestDirectionInParent: lowerDirection,
             upperLength: max(0.001, simd_length(lowerWorld - upperWorld)),
@@ -308,10 +312,11 @@ final class VRMAvatarRenderer: AvatarRenderer {
     }
 
     private func applyHandArmIK(to node: VRMEntity, from data: BlendshapeData) {
-        guard isHandIKEnabled else { return }
+        guard let left = node.entity(for: .leftUpperArm), let right = node.entity(for: .rightUpperArm) else { return }
+        let center = (left.position(relativeTo: nil) + right.position(relativeTo: nil)) * 0.5
 
         let leftConfig = ArmIKConfig(
-            hand: data.leftHand,
+            hand: mirrorMode ? data.rightHand : data.leftHand,
             isLeft: true,
             rigPose: leftArmRigPose,
             upperBone: .leftUpperArm,
@@ -319,20 +324,22 @@ final class VRMAvatarRenderer: AvatarRenderer {
             handBone: .leftHand
         )
         let rightConfig = ArmIKConfig(
-            hand: data.rightHand,
+            hand: mirrorMode ? data.leftHand : data.rightHand,
             isLeft: false,
             rigPose: rightArmRigPose,
             upperBone: .rightUpperArm,
             lowerBone: .rightLowerArm,
             handBone: .rightHand
         )
-        applyArmIK(on: node, config: leftConfig)
-        applyArmIK(on: node, config: rightConfig)
+        applyArmIK(on: node, config: leftConfig, center: center, faceBounds: data.faceBounds)
+        applyArmIK(on: node, config: rightConfig, center: center, faceBounds: data.faceBounds)
     }
 
     private func applyArmIK(
         on node: VRMEntity,
-        config: ArmIKConfig
+        config: ArmIKConfig,
+        center: SIMD3<Float>,
+        faceBounds: SIMD4<Float>
     ) {
         guard let rigPose = config.rigPose,
               let upper = node.entity(for: config.upperBone),
@@ -347,39 +354,28 @@ final class VRMAvatarRenderer: AvatarRenderer {
         let hand = config.hand
         let wrist = hand[.wrist]
         let wristConfidence = hand.confidence(for: .wrist)
-        guard hand.isDetected, wrist != .zero, wristConfidence >= ikMinimumWristConfidence else {
+        guard isHandIKEnabled, hand.isDetected, wrist != .zero, wristConfidence >= ikMinimumWristConfidence else {
             relaxArm(upper: upper, lower: lower, hand: handNode, rigPose: rigPose)
             return
         }
 
         let shoulderWorld = upper.position(relativeTo: nil)
-        let palmSpan = resolvePalmSpan(hand)
-        let rawTarget = VRMHandIKMath.wristTarget(
+        let target = VRMHandIKMath.wristTarget(
             wrist: wrist,
-            shoulderWorld: shoulderWorld,
+            shoulderCenter: center,
             modelHeight: modelHeight,
             mirrorMode: mirrorMode,
-            palmSpan: palmSpan
+            palmSpan: resolvePalmSpan(hand),
+            faceBounds: faceBounds
         )
-        var target = correctedTargetFacingCamera(rawTarget, shoulderWorld: shoulderWorld)
-        target = pushTargetOutwardFromTorso(
-            target,
-            shoulderWorld: shoulderWorld,
-            isLeft: config.isLeft
-        )
-        target = enforceMinimumArmExtension(
-            target,
-            shoulderWorld: shoulderWorld,
-            armSpan: rigPose.upperLength + rigPose.lowerLength,
-            isLeft: config.isLeft
-        )
-
-        guard let chain = chooseBestArmChain(
+        // Keep the elbow down and to its own side while allowing the wrist to cross the torso.
+        guard let chain = VRMHandIKMath.solveTwoBone(
             shoulder: shoulderWorld,
             target: target,
             upperLength: rigPose.upperLength,
             lowerLength: rigPose.lowerLength,
-            isLeft: config.isLeft
+            bendSign: 1,
+            pole: SIMD3(config.isLeft ? 0.55 : -0.55, -1, 0)
         ) else {
             relaxArm(upper: upper, lower: lower, hand: handNode, rigPose: rigPose)
             return
@@ -417,7 +413,7 @@ final class VRMAvatarRenderer: AvatarRenderer {
         lower.orientation = simd_slerp(lower.orientation, lowerTargetOrientation, ikBlendFactor)
         handNode.orientation = simd_slerp(
             handNode.orientation,
-            handOrientationTarget(for: hand, isLeft: config.isLeft, rest: rigPose.handRestOrientation),
+            handOrientationTarget(for: hand, joint: handNode, rig: rigPose),
             ikBlendFactor * 0.8
         )
     }
@@ -447,12 +443,7 @@ final class VRMAvatarRenderer: AvatarRenderer {
             fallback: restDirection
         )
 
-        let dotValue = simd_dot(restDirection, desiredDirection)
-        let delta = if dotValue < -0.999 {
-            simd_quatf(angle: .pi, axis: SIMD3<Float>(0, 1, 0))
-        } else {
-            simd_quatf(from: restDirection, to: desiredDirection)
-        }
+        let delta = simd_quatf(from: restDirection, to: desiredDirection)
         return simd_normalize(delta * restOrientation)
     }
 
@@ -472,173 +463,29 @@ final class VRMAvatarRenderer: AvatarRenderer {
         return 0.08
     }
 
-    private func handOrientationTarget(
-        for hand: HandData,
-        isLeft: Bool,
-        rest: simd_quatf
-    ) -> simd_quatf {
-        let indexMCP = hand[.indexMCP]
-        let littleMCP = hand[.littleMCP]
-        guard indexMCP != .zero, littleMCP != .zero else { return rest }
-
-        let knuckleAxis = indexMCP - littleMCP
-        let rawTwist = atan2(knuckleAxis.y, knuckleAxis.x)
-        let twistAmount = VRMHandIKMath.clamp(rawTwist * 0.35, min: -0.7, max: 0.7)
-        let sideSign: Float = isLeft ? 1.0 : -1.0
-        let twist = simd_quatf(angle: twistAmount * sideSign, axis: SIMD3<Float>(0, 1, 0))
-        return simd_normalize(rest * twist)
+    private func palmFrame(index: SIMD3<Float>, little: SIMD3<Float>) -> simd_quatf? {
+        let along = index + little
+        let across = index - little
+        guard simd_length_squared(along) > 1e-6, simd_length_squared(across) > 1e-6 else { return nil }
+        let y = simd_normalize(along)
+        let normal = simd_cross(simd_normalize(across), y)
+        guard simd_length_squared(normal) > 0.04 else { return nil }
+        let z = simd_normalize(normal)
+        return simd_quatf(simd_float3x3(columns: (simd_cross(y, z), y, z)))
     }
 
-    private func correctedTargetFacingCamera(
-        _ target: SIMD3<Float>,
-        shoulderWorld: SIMD3<Float>
-    ) -> SIMD3<Float> {
-        guard let cameraNode else { return target }
+    private func handOrientationTarget(for hand: HandData, joint: Entity, rig: ArmIKRigPose) -> simd_quatf {
+        guard let palm = rig.palmInHand, let parent = joint.parent,
+              hand[.indexMCP] != .zero, hand[.littleMCP] != .zero else { return rig.handRestOrientation }
 
-        let cameraWorld = cameraNode.position(relativeTo: nil)
-        let toCamera = VRMHandIKMath.normalizeSafe(
-            cameraWorld - shoulderWorld,
-            fallback: SIMD3<Float>(0, 0, 1)
-        )
-
-        let shoulderToTarget = target - shoulderWorld
-        let depth = simd_dot(shoulderToTarget, toCamera)
-        // Some VRM rigs are authored with opposite arm-forward orientation relative
-        // to the camera vector used above, so keep targets on the opposite half-space.
-        if depth <= 0 {
-            return target
+        func relative(_ finger: HandJoint) -> SIMD3<Float> {
+            let offset = hand[finger] - hand[.wrist]
+            return SIMD3(offset.x * (mirrorMode ? -0.68 : 0.68), offset.y * 0.38, 0)
         }
-
-        let lateral = shoulderToTarget - toCamera * depth
-        let minOppositeDepth = -modelHeight * 0.04
-        return shoulderWorld + lateral + toCamera * minOppositeDepth
-    }
-
-    private func chooseBestArmChain(
-        shoulder: SIMD3<Float>,
-        target: SIMD3<Float>,
-        upperLength: Float,
-        lowerLength: Float,
-        isLeft: Bool
-    ) -> VRMHandIKMath.ChainSolution? {
-        let preferredSign: Float = isLeft ? 1.0 : -1.0
-        let poleZ: Float = mirrorMode ? -1.0 : 1.0
-        let pole = SIMD3<Float>(0, 1, poleZ)
-
-        var candidates: [(solution: VRMHandIKMath.ChainSolution, sign: Float)] = []
-        for sign in [preferredSign, -preferredSign] {
-            if let solution = VRMHandIKMath.solveTwoBone(
-                shoulder: shoulder,
-                target: target,
-                upperLength: upperLength,
-                lowerLength: lowerLength,
-                bendSign: sign,
-                pole: pole
-            ) {
-                candidates.append((solution, sign))
-            }
+        guard let target = palmFrame(index: relative(.indexMCP), little: relative(.littleMCP)) else {
+            return rig.handRestOrientation
         }
-        guard !candidates.isEmpty else { return nil }
-        guard let cameraNode else { return candidates.first?.solution }
-
-        let cameraWorld = cameraNode.position(relativeTo: nil)
-        let toCamera = VRMHandIKMath.normalizeSafe(
-            cameraWorld - shoulder,
-            fallback: SIMD3<Float>(0, 0, 1)
-        )
-
-        let context = ArmChainScoreContext(
-            preferredSign: preferredSign,
-            shoulder: shoulder,
-            target: target,
-            toCamera: toCamera,
-            isLeft: isLeft
-        )
-
-        let best = candidates.max { lhs, rhs in
-            scoreArmChain(lhs.solution, sign: lhs.sign, context: context)
-                < scoreArmChain(rhs.solution, sign: rhs.sign, context: context)
-        }
-        return best?.solution
-    }
-
-    private func scoreArmChain(
-        _ solution: VRMHandIKMath.ChainSolution,
-        sign: Float,
-        context: ArmChainScoreContext
-    ) -> Float {
-        let shoulder = context.shoulder
-        let toCamera = context.toCamera
-        let elbowVector = solution.elbow - shoulder
-        let elbowDir = VRMHandIKMath.normalizeSafe(
-            elbowVector,
-            fallback: SIMD3<Float>(0, -1, 0)
-        )
-        let elbowDepth = simd_dot(elbowVector, toCamera)
-        let targetDepth = simd_dot(context.target - shoulder, toCamera)
-        let desiredElbowDepth = targetDepth * 0.45
-        let depthScore = -abs(elbowDepth - desiredElbowDepth) * 2.0
-
-        let outward = armOutwardDirection(shoulderWorld: shoulder, isLeft: context.isLeft)
-        let outwardScore = simd_dot(elbowVector, outward) * 1.6
-
-        let elbowForward = simd_dot(elbowDir, toCamera)
-        let forwardScore = -elbowForward * 0.35
-
-        let signBias: Float = abs(sign - context.preferredSign) < 0.001 ? 0.02 : 0.0
-        return depthScore + outwardScore + forwardScore + signBias
-    }
-
-    private func armOutwardDirection(
-        shoulderWorld: SIMD3<Float>,
-        isLeft: Bool
-    ) -> SIMD3<Float> {
-        guard let cameraNode else {
-            let sign: Float = isLeft ? -1 : 1
-            return SIMD3<Float>(sign, 0, 0)
-        }
-
-        let cameraWorld = cameraNode.position(relativeTo: nil)
-        let toCamera = VRMHandIKMath.normalizeSafe(
-            cameraWorld - shoulderWorld,
-            fallback: SIMD3<Float>(0, 0, 1)
-        )
-        let up = SIMD3<Float>(0, 1, 0)
-        var right = simd_cross(toCamera, up)
-        right = VRMHandIKMath.normalizeSafe(right, fallback: SIMD3<Float>(1, 0, 0))
-        let sideSign: Float = isLeft ? -1 : 1
-        let rawOutward = right * sideSign + SIMD3<Float>(0, -0.10, 0)
-        return VRMHandIKMath.normalizeSafe(rawOutward, fallback: right * sideSign)
-    }
-
-    private func pushTargetOutwardFromTorso(
-        _ target: SIMD3<Float>,
-        shoulderWorld: SIMD3<Float>,
-        isLeft: Bool
-    ) -> SIMD3<Float> {
-        let outward = armOutwardDirection(shoulderWorld: shoulderWorld, isLeft: isLeft)
-        let shoulderToTarget = target - shoulderWorld
-        let outwardAmount = simd_dot(shoulderToTarget, outward)
-        let minimumOutward = modelHeight * 0.09
-        guard outwardAmount < minimumOutward else { return target }
-
-        return target + outward * (minimumOutward - outwardAmount)
-    }
-
-    private func enforceMinimumArmExtension(
-        _ target: SIMD3<Float>,
-        shoulderWorld: SIMD3<Float>,
-        armSpan: Float,
-        isLeft: Bool
-    ) -> SIMD3<Float> {
-        let minExtension = max(armSpan * 0.62, modelHeight * 0.18)
-        let shoulderToTarget = target - shoulderWorld
-        let currentDistance = simd_length(shoulderToTarget)
-        guard currentDistance < minExtension else { return target }
-
-        let fallback = armOutwardDirection(shoulderWorld: shoulderWorld, isLeft: isLeft)
-        let direction = VRMHandIKMath.normalizeSafe(shoulderToTarget, fallback: fallback)
-        return shoulderWorld + direction * minExtension
+        return parent.orientation(relativeTo: nil).inverse * target * palm.inverse
     }
 
     // MARK: - Scene Setup
@@ -720,7 +567,18 @@ final class VRMAvatarRenderer: AvatarRenderer {
     /// VRM presets are coarser than ARKit — we combine multiple ARKit shapes
     /// into each VRM preset for natural-looking expressions.
     private func applyBlendshapes(to node: VRMEntity, from data: BlendshapeData) {
-        node.instance?.setExpressions(expressionWeights(from: data))
+        guard let instance = node.instance else { return }
+        var weights = expressionWeights(from: data)
+        if usesEyeBones {
+            // VRMKit takes degrees relative to the head, positive toward the avatar's left and up.
+            let yaw = weights[.preset(.lookLeft), default: 0] - weights[.preset(.lookRight), default: 0]
+            let pitch = weights[.preset(.lookUp), default: 0] - weights[.preset(.lookDown), default: 0]
+            instance.lookAtTarget = data.isFaceDetected ? .angles(yaw: yaw * 30, pitch: pitch * 30) : nil
+            for preset: ExpressionPreset in [.lookLeft, .lookRight, .lookUp, .lookDown] {
+                weights[.preset(preset)] = 0
+            }
+        }
+        instance.setExpressions(weights)
     }
 
     func expressionWeights(from data: BlendshapeData) -> [ExpressionKey: Float] {
@@ -749,8 +607,8 @@ final class VRMAvatarRenderer: AvatarRenderer {
         if let instance = vrmNode?.instance,
            instance.expressionHandle(for: .preset(.blinkLeft)) != nil,
            instance.expressionHandle(for: .preset(.blinkRight)) != nil {
-            weights[.preset(.blinkLeft)] = blinkL
-            weights[.preset(.blinkRight)] = blinkR
+            weights[.preset(.blinkLeft)] = mirrorMode ? blinkR : blinkL
+            weights[.preset(.blinkRight)] = mirrorMode ? blinkL : blinkR
         } else {
             weights[.preset(.blink)] = max(blinkL, blinkR)
         }
@@ -818,9 +676,11 @@ final class VRMAvatarRenderer: AvatarRenderer {
 
         weights[.preset(.lookUp)] = (lookUpL + lookUpR) / 2.0
         weights[.preset(.lookDown)] = (lookDownL + lookDownR) / 2.0
-        // lookIn = towards nose; for VRM: lookLeft from avatar's perspective
-        weights[.preset(.lookLeft)] = (lookInL + lookOutR) / 2.0
-        weights[.preset(.lookRight)] = (lookOutL + lookInR) / 2.0
+        // VisionTracker maps positive image X to eyeLookInLeft and eyeLookOutRight.
+        let positiveX = (lookInL + lookOutR) / 2
+        let negativeX = (lookOutL + lookInR) / 2
+        weights[.preset(.lookLeft)] = mirrorMode ? negativeX : positiveX
+        weights[.preset(.lookRight)] = mirrorMode ? positiveX : negativeX
     }
 
     private func applyGestureOverrides(to weights: inout [ExpressionKey: Float], gestures: Set<HandGesture>) {
@@ -844,39 +704,24 @@ final class VRMAvatarRenderer: AvatarRenderer {
     ///
     /// Splits rotation between neck (30%) and head (70%).
     private func applyHeadRotation(to node: VRMEntity, from data: BlendshapeData) {
-        guard data.isFaceDetected else { return }
-
-        let facing: Float = node.frontDirection.z < 0 ? -1 : 1
-        var pitch = facing * data.headRotation.x
-        var yaw = data.headRotation.y
-        var roll = facing * data.headRotation.z
-
-        // Mirror mode: yaw and roll are reversed so avatar mirrors the viewer
-        if mirrorMode {
-            yaw = -yaw
-            roll = -roll
+        let angles = data.isFaceDetected ? data.headRotation * headSensitivity : .zero
+        let sign: Float = mirrorMode ? -1 : 1
+        let limit: Float = .pi / 4.5
+        func bounded(_ angle: Float) -> Float {
+            min(limit, max(-limit, angle))
         }
+        let x = simd_quatf(angle: bounded(angles.x), axis: SIMD3(1, 0, 0))
+        let y = simd_quatf(angle: bounded(angles.y * sign), axis: SIMD3(0, 1, 0))
+        let z = simd_quatf(angle: bounded(angles.z * sign * 0.6), axis: SIMD3(0, 0, 1))
+        let turn = z * y * x
 
-        // Amplify all axes by head sensitivity — Vision reports conservative values
-        pitch *= headSensitivity
-        yaw *= headSensitivity
-        roll *= headSensitivity * 0.6 // Roll needs less amplification
-
-        // Clamp rotation to reasonable range (±40° for head, ±15° for neck)
-        let maxHeadAngle: Float = .pi / 4.5
-        let maxNeckAngle: Float = .pi / 12.0
-
-        let clampedPitch = max(-maxHeadAngle, min(maxHeadAngle, pitch))
-        let clampedYaw = max(-maxHeadAngle, min(maxHeadAngle, yaw))
-        let clampedRoll = max(-maxHeadAngle, min(maxHeadAngle, roll))
-
-        for (bone, share): (HumanoidBone, Float) in [(.head, 0.7), (.neck, 0.3)] {
-            let limit = bone == .head ? maxHeadAngle : maxNeckAngle
-            guard let joint = node.entity(for: bone), let rest = restHeadRotations[bone] else { continue }
-            let x = simd_quatf(angle: max(-limit, min(limit, clampedPitch * share)), axis: SIMD3(1, 0, 0))
-            let y = simd_quatf(angle: max(-limit, min(limit, clampedYaw * share)), axis: SIMD3(0, 1, 0))
-            let z = simd_quatf(angle: max(-limit, min(limit, clampedRoll * share)), axis: SIMD3(0, 0, 1))
-            joint.orientation = rest * z * y * x
+        // Absolute head rotation includes the neck's contribution, even with intermediate bones.
+        if let neck = node.entity(for: .neck), let rest = restHeadRotations[.neck] {
+            let share = simd_slerp(simd_quatf(real: 1, imag: .zero), turn, 0.3)
+            neck.setOrientation(share * rest, relativeTo: nil)
+        }
+        if let head = node.entity(for: .head), let rest = restHeadRotations[.head] {
+            head.setOrientation(turn * rest, relativeTo: nil)
         }
     }
 

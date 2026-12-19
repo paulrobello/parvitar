@@ -87,7 +87,7 @@ Large classes are split into `+Category` extension files (also `PipelineManager`
 
 ## VRM & Vision Quirks
 
-**VRM orientation:** VRM 0.x faces −Z and VRM 1.0 faces +Z. The RealityKit renderer rotates only 0.x models to face the camera at +Z and adjusts head pitch and roll accordingly. Mirror mode reverses yaw and roll.
+**VRM orientation:** VRM 0.x faces −Z and VRM 1.0 faces +Z. The RealityKit renderer rotates 0.x models to face +Z before recording rest orientations. Head and neck rotations use those scene-space orientations because local axes vary by rig. Mirror mode reverses yaw, roll, horizontal translation and gaze, and swaps independent blinks.
 
 **VRMKit 0.12.0:** Supports VRM 0.x and 1.0 through `VRMEntityLoader(withData:)`. RealityKit renders to a Metal texture that is read back as a BGRA pixel buffer for the preview and virtual camera.
 
@@ -111,7 +111,7 @@ Core Graphics avatar: draws a face + optional hands using `CGContext`. Appearanc
 
 ## Hand Tracking & IK
 
-`VisionTracker+Capture.swift` configures Vision `VNDetectHumanHandPoseRequest` (21 joints per hand). `HandGestureRecognizer.swift` classifies poses (thumbsUp, thumbsDown, peace, heart, point, openPalm). `VRMHandIKMath` converts normalized wrist coords to 3D targets and solves two-bone arm IK (shoulder → elbow → wrist) for VRM models.
+`VisionTracker+Capture.swift` configures Vision `VNDetectHumanHandPoseRequest` (21 joints per hand). `HandGestureRecognizer.swift` classifies poses (thumbsUp, thumbsDown, peace, heart, point, openPalm). `VRMHandIKMath` maps wrists relative to the face and shoulder midpoint. It estimates depth from palm width and solves the elbows from the rig's arm lengths. Mirror mode swaps the driven arms and reflects horizontal motion once. Index and little finger bases orient each palm when the rig supplies those bones.
 
 ## Code Signing
 

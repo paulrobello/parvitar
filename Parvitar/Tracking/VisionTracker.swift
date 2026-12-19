@@ -191,10 +191,7 @@ final class VisionTracker: FaceTrackingEngine {
             try handler.perform(requestBundle.requests)
         } catch {
             logger.debug("Vision request failed: \(error.localizedDescription)")
-            var missing = BlendshapeData.empty
-            missing.timestamp = timestamp
-            latestData = missing
-            return missing
+            return finishFrame(makeNoFaceData(timestamp: timestamp))
         }
 
         var data = BlendshapeData.empty
@@ -247,7 +244,11 @@ final class VisionTracker: FaceTrackingEngine {
             )
         }
 
-        // Apply smoothing
+        return finishFrame(data)
+    }
+
+    private func finishFrame(_ frame: BlendshapeData) -> BlendshapeData {
+        var data = frame
         if let prev = previousData {
             data = smoothBlendshapes(current: data, previous: prev)
         }
