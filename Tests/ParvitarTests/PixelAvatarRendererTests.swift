@@ -118,6 +118,43 @@ final class PixelAvatarRendererTests: XCTestCase {
         XCTAssertNotEqual(try pixels(renderer, 230 ..< 435, 115 ..< 388), right)
     }
 
+    func testRaisedArmsHaveOneElbowAndOutwardFacingPalms() async throws {
+        let renderer = try await makeRenderer()
+        var frame = BlendshapeData.empty
+        frame.isFaceDetected = true
+        frame.faceBounds = SIMD4(0.38, 0.3, 0.24, 0.4)
+        frame.leftHand.isDetected = true
+        frame.leftHand[.wrist] = SIMD2(0.735, 0.47)
+        frame.rightHand.isDetected = true
+        frame.rightHand[.wrist] = SIMD2(0.265, 0.47)
+
+        for mirrored in [false, true] {
+            renderer.mirrorMode = mirrored
+            frame.leftHand.gestures = [.heart]
+            frame.rightHand.gestures = [.openPalm]
+            frame.gestures = [.heart, .openPalm]
+            renderer.updateBlendshapes(frame)
+            let output = try pixels(renderer, 0 ..< 1280, 0 ..< 720)
+            func opaque(_ x: Int, _ y: Int) -> Bool {
+                let column = mirrored ? 1279 - x : x
+                return output[(y * 1280 + column) * 4 + 3] != 0
+            }
+
+            // The heart pinch and the open palm's thumb belong on the outside of their wrists.
+            XCTAssertTrue(opaque(967, 261))
+            XCTAssertFalse(opaque(925, 261))
+            XCTAssertTrue(opaque(283, 285))
+            XCTAssertFalse(opaque(385, 285))
+
+            for sign in [-1, 1] {
+                XCTAssertTrue(opaque(640 + sign * 270, 510), "Elbow must join the two links")
+                XCTAssertTrue(opaque(640 + sign * 186, 515), "Upper arm must reach the elbow")
+                XCTAssertTrue(opaque(640 + sign * 288, 420), "Forearm must reach the wrist")
+                XCTAssertFalse(opaque(640 + sign * 236, 425), "Keep the space inside the bend clear")
+            }
+        }
+    }
+
     func testManualOverrideIgnoresCameraPositionAndHands() async throws {
         let renderer = try await makeRenderer()
         renderer.manualOverride = true

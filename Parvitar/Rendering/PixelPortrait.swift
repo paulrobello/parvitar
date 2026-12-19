@@ -144,23 +144,42 @@ struct PixelPortrait {
     }
 
     private func drawSleeve(in c: CGContext, to point: CGPoint, isLeft: Bool) {
-        let startX: CGFloat = isLeft ? 36 : 21
-        let dx = point.x - startX
-        let dy = point.y - 44
-        let steps = max(1, Int(max(abs(dx), abs(dy))))
-        let path = (0 ... steps).map { i -> CGPoint in
-            let t = CGFloat(i) / CGFloat(steps)
-            return CGPoint(x: (startX + t * dx).rounded(), y: (44 + t * dy + 3 * sin(.pi * t)).rounded())
+        let shoulder = CGPoint(x: isLeft ? 36 : 21, y: 44)
+        let dx = point.x - shoulder.x
+        let dy = point.y - shoulder.y
+        let side: CGFloat = isLeft ? 1 : -1
+        let elbow = CGPoint(
+            x: (shoulder.x + dx / 2 + side * min(7, max(0, -dy * 0.4))).rounded(),
+            y: min(51, (shoulder.y + dy / 2 + min(7, abs(dx) / 3)).rounded())
+        )
+
+        func link(from start: CGPoint, to end: CGPoint) -> [CGPoint] {
+            let deltaX = end.x - start.x
+            let deltaY = end.y - start.y
+            let steps = max(1, Int(max(abs(deltaX), abs(deltaY))))
+            return (0 ... steps).map { index in
+                let t = CGFloat(index) / CGFloat(steps)
+                return CGPoint(x: (start.x + deltaX * t).rounded(), y: (start.y + deltaY * t).rounded())
+            }
         }
-        for p in path {
-            c.block(p.x - 3, p.y - 3, 6, 6, 0x390D2C)
+
+        let segments = [link(from: shoulder, to: elbow), link(from: elbow, to: point)]
+        for segment in segments {
+            for p in segment {
+                c.block(p.x - 3, p.y - 2, 6, 4, 0x390D2C)
+                c.block(p.x - 2, p.y - 3, 4, 6, 0x390D2C)
+            }
         }
-        for (index, p) in path.enumerated() {
-            let stripe = index % 6 < 2
-            c.block(p.x - 2, p.y - 2, 4, 4, stripe ? 0x69042B : 0xA31330)
-        }
-        for (index, p) in path.enumerated() where index % 6 >= 2 {
-            c.block(p.x - 1, p.y - 2, 2, 2, 0xE62B2C)
+        for segment in segments {
+            for p in segment {
+                c.block(p.x - 2, p.y - 2, 4, 4, 0x69042B)
+            }
+            for p in segment.dropFirst().dropLast() {
+                c.block(p.x - (side > 0 ? 2 : 1), p.y - 2, 3, 3, 0xAA102C)
+            }
+            for p in segment.dropFirst(3).dropLast(3) {
+                c.block(p.x - 1 - side, p.y - 2, 2, 2, 0xE62B2C)
+            }
         }
     }
 
@@ -169,10 +188,17 @@ struct PixelPortrait {
         let active = simultaneous ? hand.gestures : data.gestures
         c.saveGState()
         c.translateBy(x: p.x, y: p.y)
-        if !isLeft { c.scaleBy(x: -1, y: 1) }
-        if let gesture = HandGesture.allCases.first(where: active.contains), let sprite = gestures[gesture] {
-            let sideways = gesture == .thumbsUp || gesture == .thumbsDown
-            c.sprite(sprite, x: sideways ? -5 : -8, y: sideways ? -8 : -12, scale: 0.5)
+        let gesture = HandGesture.allCases.first(where: active.contains)
+        let sideways = gesture == .thumbsUp || gesture == .thumbsDown
+        // Upright cells show a right palm. The two thumb cells have their cuffs on the left edge.
+        if sideways != isLeft { c.scaleBy(x: -1, y: 1) }
+        if let gesture, let sprite = gestures[gesture] {
+            let cuffY: CGFloat = switch gesture {
+            case .thumbsUp: 10
+            case .thumbsDown: 6
+            default: 12
+            }
+            c.sprite(sprite, x: sideways ? -5 : -8, y: -cuffY, scale: 0.5)
         } else {
             c.sprite(fist, x: -3, y: -4)
         }
